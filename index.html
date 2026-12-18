@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1b1b">
+  <title>Orsyle System</title>
+  <link rel="icon" type="image/png" href="img/favicon.png">
+  <link rel="apple-touch-icon" href="img/favicon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- LOGIN -->
+  <section id="view-login" class="auth hidden">
+    <div class="auth-card">
+      <div class="auth-head">
+        <img class="auth-logo" src="img/logo-white.png" alt="Orsyle">
+        <h1 id="brand-login">Orsyle System</h1>
+        <p>Kasir, stok, keuangan &amp; absensi toko.</p>
+      </div>
+      <div class="auth-body">
+        <form id="login-form" autocomplete="off" novalidate>
+          <!-- Langkah 1: username -->
+          <div id="step-user" class="step">
+            <h2 class="auth-h">Masuk</h2>
+            <p class="auth-sub">Ketik username Anda, lalu lanjut ke PIN.</p>
+            <input type="text" id="login-user" class="big" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="username" aria-label="Username">
+            <button type="submit" class="btn dark big" id="btn-next">Lanjut</button>
+          </div>
+
+          <!-- Langkah 2: PIN 6 angka (atau password jika masuk dengan email) -->
+          <div id="step-pin" class="step hidden">
+            <button type="button" id="btn-back" class="back"></button>
+            <div class="avatar" id="pin-avatar">?</div>
+            <div class="pin-name" id="pin-name"></div>
+            <div class="pin-hint" id="pin-hint">Masukkan PIN 6 angka</div>
+            <div id="pin-box">
+              <div class="dots" id="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="keypad" id="keypad"></div>
+            </div>
+            <div id="pass-box" class="hidden">
+              <input type="password" id="login-password" class="big" autocomplete="current-password" placeholder="Password" aria-label="Password">
+              <button type="submit" class="btn dark big" id="btn-pass-login">Masuk</button>
+            </div>
+          </div>
+        </form>
+
+        <!-- hanya muncul saat belum ada Owner -->
+        <form id="owner-form" class="hidden">
+          <div class="note">Belum ada akun Owner. Buat akun Owner pertama dengan <b>email aktif</b>. Setelah itu, akun karyawan dibuat dari menu Karyawan.</div>
+          <label>Nama lengkap <input type="text" id="owner-name" required></label>
+          <label>Email <input type="email" id="owner-email" required autocomplete="email"></label>
+          <label>Password <input type="password" id="owner-password" required minlength="6" autocomplete="new-password"></label>
+          <button type="submit" class="btn dark">Buat akun Owner</button>
+        </form>
+        <button type="button" id="btn-toggle-owner" class="auth-link hidden">Belum ada Owner? Buat akun Owner pertama</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- AKUN BELUM AKTIF -->
+  <section id="view-pending" class="auth hidden">
+    <div class="auth-card">
+      <div class="auth-body">
+        <h3>Akun belum aktif</h3>
+        <p class="muted">Akun Anda belum diaktifkan. Hubungi Owner, lalu muat ulang halaman ini.</p>
+        <button class="btn dark" onclick="location.reload()">Muat ulang</button>
+        <button class="btn mt" id="btn-logout-pending">Keluar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- APLIKASI -->
+  <div id="view-app" class="hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-brand">
+        <img class="sb-img" src="img/logo-black.png" alt="Orsyle">
+        <small class="sb-sys">System</small>
+      </div>
+      <nav id="nav"></nav>
+      <div class="sb-foot"><b id="sb-user"></b><span id="sb-role"></span></div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <div class="content">
+      <header class="top">
+        <button class="icon-btn menu-btn" id="btn-menu" aria-label="Menu"></button>
+        <div class="top-title">
+          <div class="crumb" id="crumb">Halaman</div>
+          <h1 id="page-title">Dashboard</h1>
+        </div>
+        <div class="top-right">
+          <div class="chip"><span id="user-label"></span></div>
+          <button class="icon-btn" id="btn-pass" aria-label="Ganti password" title="Ganti password"></button>
+          <button class="icon-btn" id="btn-logout" aria-label="Keluar" title="Keluar"></button>
+        </div>
+      </header>
+      <main id="main"></main>
+    </div>
+
+    <nav id="bottom-nav" class="bottom-nav"></nav>
+  </div>
+
+  <!-- MODAL UMUM -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modal-title"></h3>
+      <form id="modal-form"><div id="modal-body"></div></form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="receipt-print"></div>
+  <div id="doc-print"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/calc.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/pages-main.js"></script>
+  <script src="js/pages-pos.js"></script>
+  <script src="js/pages-stock.js"></script>
+  <script src="js/pages-daily.js"></script>
+  <script src="js/pages-hr.js"></script>
+  <script src="js/pages-finance.js"></script>
+  <script src="js/pages-cashflow.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
