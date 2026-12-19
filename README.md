@@ -1,17 +1,19 @@
-# Orsyle System v3.1 (POS + Stok + Keuangan + Report Daily + Cashflow)
+# Orsyle System v3.2 (POS + Stok + Keuangan + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
 ## A. Pasang (memakai Supabase & repo GitHub yang sudah ada)
 
 1. **Supabase → SQL Editor → New query**
-   - Jalankan isi `supabase/reset.sql` (PERINGATAN: menghapus semua data & akun lama).
-   - Lalu jalankan isi `supabase/schema.sql`. Harus muncul "Success".
+   - Proyek Supabase BARU: cukup jalankan isi `supabase/schema.sql`. Harus muncul "Success".
+   - Meng-upgrade proyek lama: jalankan `schema.sql` lagi (aman diulang, data tidak hilang). `reset.sql` hanya bila ingin menghapus SEMUA data.
 2. **Supabase → Authentication → Providers → Email**: Allow signups = ON, **Confirm email = OFF**.
 3. **Supabase → Project Settings → API**: salin Project URL dan anon public key ke `js/config.js` (jangan pernah service_role).
 4. **GitHub → repo situs** (lihat bagian F untuk alamat `orsyle.github.io`): hapus file lama, upload semua isi folder ini (index.html, css, img, js, supabase, test, README). Commit.
 5. Buka alamat situs Anda (tunggu 1-2 menit; refresh keras Cmd+Shift+R).
-6. Klik **"Buat akun Owner"** → akun pertama otomatis menjadi Owner (email asli + password).
+6. Klik **"Belum ada akun? Buat akun Owner pertama"** → isi nama, username (huruf kecil/angka), lalu buat PIN 6 angka dua kali lewat keypad. Tanpa email. Akun pertama otomatis menjadi Owner.
+   - Jika Supabase menolak (misalnya "email address is invalid"), sistem otomatis memakai fungsi cadangan `bootstrap_owner`. Bila tetap gagal: Supabase → Authentication → Users → Add user, email `username@orsyle.local`, password = PIN 6 angka, centang Auto Confirm. Akun pertama tetap menjadi Owner.
+7. Login seterusnya: ketik username → Lanjut → PIN lewat keypad angka (seperti kunci layar HP).
 
 ## B. Langkah awal Owner
 
@@ -31,6 +33,17 @@ Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, a
 - **Barang & Stok**: tombol **Hapus** (Owner) menghapus barang beserta kartu stoknya; riwayat penjualan tetap ada. Untuk sekadar menyembunyikan dari kasir, matikan "Barang aktif" lewat Ubah.
 - **Kas & Bank**: pemasukan/pengeluaran **Operasional** atau **Non-Operasional**, bukti boleh diunggah. Baris POS otomatis dan tidak bisa diubah manual.
 - **Laporan**: Laba Rugi (operasional dipisah non-operasional), Neraca, Arus Kas, Penyusutan. Persediaan akhir: tombol **"Isi dari stok sistem"**.
+
+## C2. Fitur baru v3.2
+
+- **Absensi bulanan berwarna**: kotak per tanggal. Hijau = tepat waktu, kuning = telat, merah = tidak masuk, abu-abu = libur. Ada di menu Absensi (Owner semua karyawan, karyawan dirinya sendiri) dan menu Gaji.
+- **Potongan telat**: setiap menit telat dipotong Rp 1.000, maksimal 50 menit (Rp 50.000 per hari). Angkanya bisa diubah Owner di menu **Gaji → Aturan potongan telat** (per menit, maksimal menit, toleransi). Dihitung otomatis dari jam absen.
+- **Gaji harian** (Owner → Gaji → Per Karyawan): isi nominal tiap tanggal, atau tombol "Isi otomatis hari hadir" memakai Gaji per hari karyawan itu. Bonus dan potongan lain (kasbon dll) bisa ditambah. Karyawan langsung melihatnya di **Dashboard** (kartu Gaji bersih, rincian harian, potongan telat, KPI).
+- **Hari libur mingguan** per karyawan (Gaji → Per Karyawan → Pengaturan gaji) agar hari libur tidak dihitung tidak masuk. Hari sebelum akun dibuat juga tidak dihitung.
+- **KPI** (Owner → KPI): ukuran otomatis (hari masuk tepat waktu, total penjualan kasir, tugas checklist selesai) atau manual (Owner mengisi hasil). Untuk semua karyawan atau satu orang. Saat target tercapai, bonus otomatis masuk gaji bulan itu.
+- **Laporan keuangan** tampilan lebih bersih (garis sedikit, total bergaris halus, laba bersih sebagai baris gelap), tetap bisa Cetak / PDF.
+- **Bukti transaksi opsional** di Kas & Bank dan Cashflow (boleh dikosongkan).
+- **Foto ke Google Drive (opsional)**, **Shopify (opsional)**: lihat bagian G dan H.
 
 ## D. Masalah umum
 
@@ -56,3 +69,33 @@ Cara termudah, ada dua pilihan:
 Jika nama `orsyle` sudah dipakai orang lain, GitHub akan menolaknya. Coba `orsyle-id`, `orsylestore`, dst. (alamat menjadi `orsyle-id.github.io`) atau pakai domain sendiri (mis. `system.orsyle.com`): beli domain, lalu Settings → Pages → Custom domain, dan atur CNAME di penyedia domain ke `NAMAANDA.github.io`.
 
 Supabase tidak perlu diubah. Akun dan data tetap sama. Jika nanti diminta, isi Authentication → URL Configuration → Site URL dengan alamat baru. Bagikan alamat baru ke karyawan dan perbarui bookmark / ikon di layar HP.
+
+
+## G. Simpan foto ke Google Drive (opsional)
+
+Tanpa langkah ini foto tersimpan di Supabase Storage (tetap berfungsi). Dengan langkah ini foto masuk ke Google Drive Anda dalam folder `Orsyle System / Invoice Brand | Bukti Pembayaran | Bukti Transaksi / BULAN`.
+
+1. Buka https://script.google.com dengan akun Google pemilik Drive → **Proyek baru**. Hapus isi, tempel isi file `apps-script/Code.gs`.
+2. Ganti `SUPABASE_URL` dan `SUPABASE_ANON_KEY` di baris atas (anon key saja, bukan service_role).
+3. **Deploy → Deployment baru → Jenis: Aplikasi web** → Jalankan sebagai: **Saya** → Yang memiliki akses: **Siapa saja** → Deploy → izinkan akses Drive → salin **URL aplikasi web**.
+4. Tempel URL itu ke `DRIVE_SCRIPT_URL` di `js/config.js`, upload ulang ke GitHub.
+
+Cara kerja: foto dikecilkan otomatis di HP (maks 1600 px, JPEG) sebelum diunggah; file yang sama persis (cek sidik jari SHA-256) tidak diunggah dua kali, hanya ditautkan ulang; file di Drive baru dihapus bila tidak ada lagi data yang memakainya. Script memeriksa login Supabase di setiap permintaan, jadi alamat script saja tidak cukup untuk membuka file. Catatan: bila Anda mengubah kode script, buat Deployment baru (versi baru) agar berlaku.
+
+## H. Sambungkan Shopify (opsional)
+
+Prinsip: **stok di sistem ini adalah patokan tunggal**. Pesanan website mengurangi stok di sini lewat webhook; setiap perubahan stok di sini (kasir, barang datang, opname) dikirim ke Shopify sebagai angka mutlak, bukan selisih, sehingga tidak ada hitung ganda. Pesanan yang terkirim dua kali diabaikan; pembatalan/refund hanya mengembalikan sisa yang belum dikembalikan.
+
+1. **Aplikasi Shopify**: buka Shopify Dev Dashboard (dev.shopify.com) dengan organisasi yang sama dengan toko Anda → Create app → beri izin (scopes) `read_products, read_orders, read_inventory, write_inventory, read_locations` → rilis → Install ke toko. Catat **Client ID** dan **Client secret**.
+2. **Edge Function**: Supabase → Edge Functions → Deploy a new function → nama **shopify** → tempel isi `supabase/functions/shopify/index.ts` → Deploy. Di pengaturan function matikan **Verify JWT**.
+3. **Secrets** (Edge Functions → Secrets): `SHOPIFY_SHOP` (mis. `namatoko.myshopify.com`), `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`. Opsional `SHOPIFY_API_VERSION` (bawaan 2025-10; jangan ubah ke 2026-04 atau lebih baru tanpa memperbarui kode).
+4. Di `js/config.js` ubah `SHOPIFY_ENABLED: true`, upload ulang.
+5. Menu **Shopify** (Owner): 1 Tes koneksi → 2 Cocokkan produk (lewat SKU = kode barang `OR…`, atau nama+warna+ukuran) → 3 Daftarkan webhook → 4 Aktifkan → Kirim semua stok.
+   Tips: isi **SKU** tiap varian di Shopify sama dengan kode barang di sini agar pencocokan pasti.
+
+Aturan: jangan ubah stok langsung di Shopify (akan ditimpa). Hanya stok yang tersambung; pendapatan penjualan website belum dibukukan otomatis. Satu lokasi stok. Pesanan yang diedit setelah dibuat tidak terbaca: sesuaikan lewat Stock Opname. Rahasia API hanya ada di Secrets Supabase, tidak di GitHub.
+
+## I. Yang sudah diuji dan yang belum
+
+Diuji otomatis: seluruh perhitungan (`node test/calc.test.js`), skema + fungsi SQL pada Postgres lokal (akun owner, gaji, pesanan/refund/pembatalan Shopify, antrean), semua halaman Owner & Karyawan di layar desktop/tablet/HP dengan Supabase tiruan, login keypad, dan Edge Function dengan Supabase & Shopify tiruan (`node test/shopify_fn.test.js`).
+**Belum bisa diuji di sini (perlu dicoba Anda)**: pembuatan akun Owner/Karyawan pada Supabase asli (ada fallback di atas), Google Apps Script, dan koneksi Shopify asli. Coba dengan satu pesanan uji sebelum dipakai sungguhan.

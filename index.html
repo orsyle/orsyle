@@ -27,9 +27,20 @@
             <p class="auth-sub">Ketik username Anda, lalu lanjut ke PIN.</p>
             <input type="text" id="login-user" class="big" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="username" aria-label="Username">
             <button type="submit" class="btn dark big" id="btn-next">Lanjut</button>
+            <button type="button" id="btn-toggle-owner" class="auth-link hidden">Belum ada akun? Buat akun Owner pertama</button>
           </div>
 
-          <!-- Langkah 2: PIN 6 angka (atau password jika masuk dengan email) -->
+          <!-- Pembuatan akun Owner pertama: nama + username -->
+          <div id="step-setup" class="step hidden">
+            <button type="button" id="btn-setup-back" class="back"></button>
+            <h2 class="auth-h">Buat akun Owner</h2>
+            <p class="auth-sub">Belum ada akun. Isi nama dan username, lalu buat PIN 6 angka.</p>
+            <input type="text" id="setup-name" class="big" autocomplete="name" placeholder="Nama lengkap" aria-label="Nama lengkap">
+            <input type="text" id="setup-user" class="big" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="username" aria-label="Username">
+            <button type="submit" class="btn dark big" id="btn-setup-next">Lanjut</button>
+          </div>
+
+          <!-- Langkah 2: PIN 6 angka (papan angka) -->
           <div id="step-pin" class="step hidden">
             <button type="button" id="btn-back" class="back"></button>
             <div class="avatar" id="pin-avatar">?</div>
@@ -39,22 +50,9 @@
               <div class="dots" id="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
               <div class="keypad" id="keypad"></div>
             </div>
-            <div id="pass-box" class="hidden">
-              <input type="password" id="login-password" class="big" autocomplete="current-password" placeholder="Password" aria-label="Password">
-              <button type="submit" class="btn dark big" id="btn-pass-login">Masuk</button>
-            </div>
           </div>
         </form>
 
-        <!-- hanya muncul saat belum ada Owner -->
-        <form id="owner-form" class="hidden">
-          <div class="note">Belum ada akun Owner. Buat akun Owner pertama dengan <b>email aktif</b>. Setelah itu, akun karyawan dibuat dari menu Karyawan.</div>
-          <label>Nama lengkap <input type="text" id="owner-name" required></label>
-          <label>Email <input type="email" id="owner-email" required autocomplete="email"></label>
-          <label>Password <input type="password" id="owner-password" required minlength="6" autocomplete="new-password"></label>
-          <button type="submit" class="btn dark">Buat akun Owner</button>
-        </form>
-        <button type="button" id="btn-toggle-owner" class="auth-link hidden">Belum ada Owner? Buat akun Owner pertama</button>
       </div>
     </div>
   </section>
@@ -92,7 +90,7 @@
         </div>
         <div class="top-right">
           <div class="chip"><span id="user-label"></span></div>
-          <button class="icon-btn" id="btn-pass" aria-label="Ganti password" title="Ganti password"></button>
+          <button class="icon-btn" id="btn-pass" aria-label="Ganti PIN" title="Ganti PIN"></button>
           <button class="icon-btn" id="btn-logout" aria-label="Keluar" title="Keluar"></button>
         </div>
       </header>
@@ -124,8 +122,10 @@
   <script src="js/pages-stock.js"></script>
   <script src="js/pages-daily.js"></script>
   <script src="js/pages-hr.js"></script>
+  <script src="js/pages-payroll.js"></script>
   <script src="js/pages-finance.js"></script>
   <script src="js/pages-cashflow.js"></script>
+  <script src="js/pages-shopify.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

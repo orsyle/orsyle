@@ -12,14 +12,15 @@ const lastUser = {
   set(v) { try { localStorage.setItem(LAST_KEY, v); } catch (e) { /* abaikan */ } },
   clear() { try { localStorage.removeItem(LAST_KEY); } catch (e) { /* abaikan */ } },
 };
-const login = { id: "", viaEmail: false, pin: "", busy: false };
+const login = { id: "", pin: "", busy: false, mode: "login", first: "", name: "" };   // mode: login | setup1 | setup2
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"];
 
 $("#keypad").innerHTML = KEYS.map((k) =>
   k === "" ? "<span></span>"
   : k === "del" ? `<button type="button" data-k="del" aria-label="Hapus">${icon("backspace", 22)}</button>`
   : `<button type="button" data-k="${k}">${k}</button>`).join("");
-$("#btn-back").innerHTML = icon("back", 16) + " <span>Ganti username</span>";
+$("#btn-back").innerHTML = icon("back", 16) + " <span>Kembali</span>";
+$("#btn-setup-back").innerHTML = icon("back", 16) + " <span>Kembali</span>";
 
 function renderDots(state) {
   $$("#pin-dots i").forEach((d, i) => d.classList.toggle("on", i < login.pin.length));
@@ -30,137 +31,146 @@ function setHint(text, bad) {
   h.textContent = text;
   h.classList.toggle("bad", !!bad);
 }
-function loginStep(n) {
+function loginStep(n) {   // 1 = username, 2 = PIN, 3 = buat Owner
   $("#step-user").classList.toggle("hidden", n !== 1);
   $("#step-pin").classList.toggle("hidden", n !== 2);
+  $("#step-setup").classList.toggle("hidden", n !== 3);
   if (n === 1) setTimeout(() => $("#login-user").focus(), 30);
-  if (n === 2 && login.viaEmail) setTimeout(() => $("#login-password").focus(), 30);
+  if (n === 3) setTimeout(() => $("#setup-name").focus(), 30);
 }
-function startPin(id) {
-  login.id = id;
-  login.viaEmail = id.includes("@");
-  login.pin = "";
-  login.busy = false;
+function startPin(id, mode = "login") {
+  login.id = id; login.mode = mode; login.pin = ""; login.first = ""; login.busy = false;
   $("#pin-avatar").textContent = id.charAt(0).toUpperCase();
-  $("#pin-name").textContent = login.viaEmail ? id : "@" + id;
-  $("#pin-box").classList.toggle("hidden", login.viaEmail);
-  $("#pass-box").classList.toggle("hidden", !login.viaEmail);
-  $("#login-password").value = "";
-  setHint(login.viaEmail ? "Masukkan password" : "Masukkan PIN 6 angka");
+  $("#pin-name").textContent = "@" + id;
+  setHint(mode === "setup1" ? "Buat PIN 6 angka" : "Masukkan PIN 6 angka");
   renderDots();
   loginStep(2);
 }
 function resetLogin() {
-  login.pin = ""; login.busy = false;
+  login.pin = ""; login.busy = false; login.mode = "login";
   $("#login-user").value = "";
   renderDots();
   loginStep(1);
 }
-
-async function tryLogin(pass) {
-  login.busy = true;
-  $("#step-pin").classList.add("busy");
-  setHint("Memeriksa...");
-  const email = login.viaEmail ? login.id.toLowerCase() : emailFor(login.id);
-  let error = null;
-  try { ({ error } = await sb.auth.signInWithPassword({ email, password: pass })); } catch (e) { error = e; }
-  $("#step-pin").classList.remove("busy");
-  if (!error) {
-    if (!login.viaEmail) lastUser.set(login.id);
-    renderDots("ok");
-    setHint("Berhasil, memuat...");
-    return;
-  }
+function badPin(msg) {
   login.busy = false;
-  const limited = /rate|too many|429/i.test(error.message || "");
-  setHint(limited ? "Terlalu banyak percobaan. Tunggu sebentar." : login.viaEmail ? "Email atau password salah" : "PIN salah, coba lagi", true);
+  setHint(msg, true);
   const dots = $("#pin-dots");
   dots.classList.remove("shake"); void dots.offsetWidth; dots.classList.add("shake");
   try { navigator.vibrate && navigator.vibrate(150); } catch (e) { /* abaikan */ }
   login.pin = "";
   setTimeout(() => renderDots(), 380);
-  if (login.viaEmail) $("#login-password").select();
+}
+
+async function signInPin(pin) {
+  const { error } = await sb.auth.signInWithPassword({ email: emailFor(login.id), password: pin });
+  return error;
+}
+async function tryLogin(pin) {
+  login.busy = true;
+  $("#step-pin").classList.add("busy");
+  setHint("Memeriksa...");
+  let error = null;
+  try { error = await signInPin(pin); } catch (e) { error = e; }
+  $("#step-pin").classList.remove("busy");
+  if (!error) {
+    lastUser.set(login.id);
+    renderDots("ok");
+    setHint("Berhasil, memuat...");
+    return;
+  }
+  const limited = /rate|too many|429/i.test(error.message || "");
+  badPin(limited ? "Terlalu banyak percobaan. Tunggu sebentar." : "PIN salah, coba lagi");
+}
+// Buat akun Owner pertama: hanya username + PIN (tanpa email)
+async function createOwner(pin) {
+  login.busy = true;
+  $("#step-pin").classList.add("busy");
+  setHint("Membuat akun...");
+  let err = null;
+  try {
+    const r = await sb.auth.signUp({ email: emailFor(login.id), password: pin, options: { data: { full_name: login.name } } });
+    err = r.error;
+    if (err && /invalid|valid email|domain/i.test(err.message || "")) {
+      // beberapa proyek menolak domain email internal: buat lewat fungsi database
+      const q = await sb.rpc("bootstrap_owner", { p_username: login.id, p_pin: pin, p_full_name: login.name });
+      err = q.error;
+    }
+    if (!err) err = await signInPin(pin);
+  } catch (e) { err = e; }
+  $("#step-pin").classList.remove("busy");
+  if (!err) { lastUser.set(login.id); renderDots("ok"); setHint("Akun Owner dibuat, memuat..."); return; }
+  login.busy = false;
+  const msg = /already|registered|sudah/i.test(err.message || "") ? "Username sudah dipakai" : err.message || "Gagal membuat akun";
+  setHint(msg, true);
+  login.mode = "setup1"; login.pin = ""; login.first = ""; renderDots();
+  toast(msg, true);
 }
 
 function pinPress(k) {
-  if (login.busy || login.viaEmail) return;
+  if (login.busy) return;
   if (k === "del") login.pin = login.pin.slice(0, -1);
   else if (login.pin.length < 6) login.pin += k;
-  setHint("Masukkan PIN 6 angka");
+  if (login.mode === "setup1") setHint("Buat PIN 6 angka");
+  else if (login.mode === "setup2") setHint("Ulangi PIN untuk konfirmasi");
+  else setHint("Masukkan PIN 6 angka");
   renderDots();
-  if (login.pin.length === 6) { const p = login.pin; setTimeout(() => tryLogin(p), 140); }
+  if (login.pin.length !== 6) return;
+  const p = login.pin;
+  if (login.mode === "login") setTimeout(() => tryLogin(p), 140);
+  else if (login.mode === "setup1") setTimeout(() => { login.first = p; login.pin = ""; login.mode = "setup2"; renderDots(); setHint("Ulangi PIN untuk konfirmasi"); }, 200);
+  else setTimeout(() => (p === login.first ? createOwner(p) : (login.mode = "setup1", login.first = "", badPin("PIN tidak sama. Buat PIN lagi dari awal."))), 140);
 }
 $("#keypad").addEventListener("click", (e) => {
   const b = e.target.closest("[data-k]");
   if (b) pinPress(b.dataset.k);
 });
-// keyboard fisik (laptop / HP dengan keyboard)
+// keyboard fisik: hanya angka
 document.addEventListener("keydown", (e) => {
-  if ($("#view-login").classList.contains("hidden") || $("#step-pin").classList.contains("hidden") || login.viaEmail) return;
+  if ($("#view-login").classList.contains("hidden") || $("#step-pin").classList.contains("hidden")) return;
   if (/^\d$/.test(e.key)) pinPress(e.key);
   else if (e.key === "Backspace") pinPress("del");
 });
 
+const USER_RULE = "Username 3-30 karakter: huruf kecil, angka, titik, strip";
+const okUser = (id) => /^[a-z0-9._-]{3,30}$/.test(id);
 $("#login-form").addEventListener("submit", (e) => {
   e.preventDefault();
   if (login.busy) return;
   if (!$("#step-user").classList.contains("hidden")) {
     const id = $("#login-user").value.trim().toLowerCase();
-    if (!(id.includes("@") || /^[a-z0-9._-]{3,30}$/.test(id))) {
-      $("#login-user").classList.add("bad");
-      toast("Username 3-30 karakter: huruf kecil, angka, titik, strip", true);
-      return;
-    }
+    if (!okUser(id)) { $("#login-user").classList.add("bad"); toast(USER_RULE, true); return; }
     $("#login-user").classList.remove("bad");
     startPin(id);
-  } else if (login.viaEmail) {
-    const p = $("#login-password").value;
-    if (p.length < 6) return setHint("Password minimal 6 karakter", true);
-    tryLogin(p);
+  } else if (!$("#step-setup").classList.contains("hidden")) {
+    const name = $("#setup-name").value.trim(), id = $("#setup-user").value.trim().toLowerCase();
+    if (!name) { toast("Isi nama lengkap", true); return; }
+    if (!okUser(id)) { toast(USER_RULE, true); return; }
+    login.name = name;
+    startPin(id, "setup1");
   }
 });
-$("#btn-back").addEventListener("click", () => { lastUser.clear(); resetLogin(); });
-
-// Akun Owner pertama (hanya muncul saat belum ada Owner)
-$("#btn-toggle-owner").addEventListener("click", () => {
-  $("#login-form").classList.add("hidden");
-  $("#btn-toggle-owner").classList.add("hidden");
-  $("#owner-form").classList.remove("hidden");
+$("#btn-back").addEventListener("click", () => {
+  if (login.mode !== "login") { login.mode = "login"; loginStep(3); return; }
+  lastUser.clear(); resetLogin();
 });
-$("#owner-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  safe(async () => {
-    const { data, error } = await sb.auth.signUp({
-      email: $("#owner-email").value.trim().toLowerCase(),
-      password: $("#owner-password").value,
-      options: { data: { full_name: $("#owner-name").value.trim() } },
-    });
-    if (error) throw error;
-    if (!data.session) throw new Error("Akun dibuat, tetapi perlu konfirmasi email. Matikan 'Confirm email' di Supabase (Authentication → Sign In / Providers → Email), lalu coba login.");
-  });
-});
+$("#btn-setup-back").addEventListener("click", () => loginStep(1));
+$("#btn-toggle-owner").addEventListener("click", () => loginStep(3));
 
 const logout = () => { me = null; return sb.auth.signOut(); };
 $("#btn-logout").addEventListener("click", logout);
 $("#btn-logout-pending").addEventListener("click", logout);
 
-$("#btn-pass").addEventListener("click", async () => {
-  const { data } = await sb.auth.getSession();
-  const email = data?.session?.user?.email || "";
-  const pin = email.endsWith("@" + CONFIG.EMAIL_DOMAIN);   // akun buatan Owner = PIN
-  const f1 = pin
-    ? `<label>PIN baru (6 angka) <input name="password" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" title="PIN harus 6 angka" required autocomplete="new-password"></label>
-       <label>Ulangi PIN baru <input name="password2" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" required autocomplete="new-password"></label>`
-    : `<label>Password baru <input name="password" type="password" required minlength="6" autocomplete="new-password"></label>
-       <label>Ulangi password baru <input name="password2" type="password" required minlength="6" autocomplete="new-password"></label>`;
-  const word = pin ? "PIN" : "password";
-  openModal(pin ? "Ganti PIN" : "Ganti password", f1, async (f) => {
-    if (pin && !isPin(f.get("password"))) throw new Error(PIN_RULE);
-    if (f.get("password") !== f.get("password2")) throw new Error(`Kedua ${word} tidak sama`);
-    const { error } = await sb.auth.updateUser({ password: f.get("password") });
+$("#btn-pass").addEventListener("click", () => {
+  openModal("Ganti PIN", `
+    <label>PIN baru (6 angka) <input name="pin" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" title="PIN harus 6 angka" required autocomplete="new-password"></label>
+    <label>Ulangi PIN baru <input name="pin2" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" required autocomplete="new-password"></label>`, async (f) => {
+    if (!isPin(f.get("pin"))) throw new Error(PIN_RULE);
+    if (f.get("pin") !== f.get("pin2")) throw new Error("Kedua PIN tidak sama");
+    const { error } = await sb.auth.updateUser({ password: f.get("pin") });
     if (error) throw new Error(error.message);
-    toast(`${pin ? "PIN" : "Password"} diganti`);
-  }, pin ? "Ganti PIN" : "Ganti password");
+    toast("PIN diganti");
+  }, "Ganti PIN");
 });
 $("#btn-menu").addEventListener("click", () => document.body.classList.add("drawer-open"));
 $("#scrim").addEventListener("click", closeDrawer);
@@ -168,7 +178,6 @@ $("#scrim").addEventListener("click", closeDrawer);
 async function showLogin() {
   show("view-login");
   $("#login-form").classList.remove("hidden");
-  $("#owner-form").classList.add("hidden");
   const remembered = lastUser.get();
   if (remembered) startPin(remembered); else resetLogin();
   // tampilkan opsi "buat Owner" hanya jika belum ada Owner
@@ -208,6 +217,7 @@ async function boot() {
   if (!isOwner() && currentPage === "dashboard") currentPage = "kasir";   // karyawan langsung ke kasir
   show("view-app");
   go(currentPage);
+  if (CONFIG.SHOPIFY_ENABLED) { shopifyPush(); if (!window._shTimer) window._shTimer = setInterval(shopifyPush, 3 * 60 * 1000); }
 }
 
 sb.auth.onAuthStateChange((event) => {

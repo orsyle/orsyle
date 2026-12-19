@@ -230,7 +230,7 @@ function barChart(labels, values) {
   return `<svg class="chart" viewBox="0 0 ${f.W} ${f.H}" role="img">${f.grid}${bars}${f.xl}</svg>`;
 }
 // Grafik batang berkelompok: series = [{ name, values, color }]
-const SERIES_COLORS = ["#3b6cf6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
+const SERIES_COLORS = ["#161616", "#8a8a8a", "#c9c9c9", "#4a4a4a", "#a8a8a8"];
 function groupChart(labels, series, opts = {}) {
   const all = series.flatMap((s) => s.values);
   const f = chartFrame(labels, all);
@@ -276,9 +276,12 @@ const NAV = [
   { key: "aset", label: "Aset & Penyusutan", icon: "building", owner: true },
   { sec: "Pengaturan", owner: true },
   { key: "karyawan", label: "Karyawan", icon: "users", owner: true },
+  { key: "gaji", label: "Gaji", icon: "cash", owner: true },
+  { key: "kpi", label: "KPI", icon: "trend", owner: true },
+  { key: "shopify", label: "Shopify", icon: "store", owner: true },
   { key: "pengaturan", label: "Pengaturan", icon: "settings", owner: true },
 ];
-const BOTTOM_STAFF = ["kasir", "daily", "produk", "checklist"];
+const BOTTOM_STAFF = ["kasir", "dashboard", "daily", "checklist"];
 const BOTTOM_OWNER = ["dashboard", "kasir", "kas", "laporan"];
 // pindah halaman lewat menu = mulai dari daftar (bukan sisa detail sebelumnya)
 const resetView = (k) => { if (k === "barang") state.recView = null; if (k === "opname") state.opnameId = null; };

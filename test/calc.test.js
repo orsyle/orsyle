@@ -19,6 +19,7 @@ const COA = [
   { code: "1-2100", name: "Peralatan Toko", type: "asset", grp: "Aset Tetap" },
   { code: "1-2200", name: "Peralatan Elektronik", type: "asset", grp: "Aset Tetap" },
 ];
+const eq = (a, b, msg) => assert.strictEqual(a, b, `${msg}: ${a} != ${b}`);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.5, `${msg}: ${a} != ${b}`);
 
 /* ================= Skenario hitungan manual ================= */
@@ -193,8 +194,8 @@ for (let n = 0; n < RUNS; n++) {
     assert.ok(cf.matches, `arus kas ${a}..${b} tidak cocok (run ${n})`);
     cf.accounts.forEach((x) => near(x.begin + x.inflow - x.outflow + x.transfer, x.end, "rekonsiliasi rekening"));
     near(cf.accounts.reduce((s, x) => s + x.end, 0), cf.end, "total rekening = kas akhir");
-    const eq = Calc.equityChanges(d, a, b);
-    assert.ok(eq.matches, `perubahan ekuitas ${a}..${b} tidak cocok dengan neraca (run ${n})`);
+    const eqc = Calc.equityChanges(d, a, b);
+    assert.ok(eqc.matches, `perubahan ekuitas ${a}..${b} tidak cocok dengan neraca (run ${n})`);
     // laba bersih periode-periode berurutan = laba bersih gabungan
     const mid = Calc.addDays(a, Math.max(0, Math.floor(Calc.daysBetween(a, b) / 2)));
     if (mid < b) {
@@ -221,6 +222,52 @@ for (let n = 0; n < RUNS; n++) {
     const lg = Calc.ledger(d, acc.id, st, Calc.addDays(st, 400));
     near(lg.closing, Calc.accountBalance(d, acc, Calc.addDays(st, 400)), "saldo akhir buku kas");
   });
+}
+
+
+// ---------- potongan telat, absensi, KPI, gaji ----------
+{
+  const st = { late_fee_per_min: 1000, late_max_min: 50, late_grace_min: 0 };
+  eq(Calc.lateFee(0, st), 0, "tepat waktu tanpa potongan");
+  eq(Calc.lateFee(1, st), 1000, "telat 1 menit = 1000");
+  eq(Calc.lateFee(30, st), 30000, "telat 30 menit");
+  eq(Calc.lateFee(50, st), 50000, "telat 50 menit");
+  eq(Calc.lateFee(51, st), 50000, "maksimal 50 menit");
+  eq(Calc.lateFee(240, st), 50000, "telat 4 jam tetap maksimal 50 menit");
+  eq(Calc.lateFee(10, { ...st, late_grace_min: 5 }), 5000, "toleransi 5 menit");
+  const user = { id: "u", created_at: "2026-12-05T00:00:00Z", off_days: [0] };   // libur hari Minggu
+  const rows = [
+    { user_id: "u", work_date: "2026-12-07", late_minutes: 0 },
+    { user_id: "u", work_date: "2026-12-08", late_minutes: 12 },
+    { user_id: "u", work_date: "2026-12-09", late_minutes: 90 },
+    { user_id: "x", work_date: "2026-12-10", late_minutes: 0 },
+  ];
+  const days = Calc.attendanceDays(user, "2026-12", rows, "2026-12-12", st);
+  const g = (d) => days.find((x) => x.date === d);
+  eq(days.length, 31, "31 hari");
+  eq(g("2026-12-03").status, "before", "sebelum akun dibuat");
+  eq(g("2026-12-06").status, "off", "Minggu libur");
+  eq(g("2026-12-05").status, "absent", "Sabtu tanpa absen = tidak masuk");
+  eq(g("2026-12-07").status, "ontime", "tepat waktu");
+  eq(g("2026-12-08").status, "late", "telat");
+  eq(g("2026-12-08").fee, 12000, "potongan 12 menit");
+  eq(g("2026-12-09").fee, 50000, "potongan dibatasi");
+  eq(g("2026-12-10").status, "absent", "absen orang lain tidak dihitung");
+  eq(g("2026-12-12").status, "pending", "hari ini belum absen");
+  eq(g("2026-12-13").status, "future", "masa depan");
+  const prog = Calc.kpiProgress({ id: "k1", metric: "ontime_days", target: 2, reward: 100000 }, { att: rows.filter((r) => r.user_id === "u") }, st);
+  eq(prog.value, 1, "hari tepat waktu"); eq(prog.achieved, false, "belum tercapai");
+  const p2 = Calc.kpiProgress({ id: "k2", metric: "sales_total", target: 1000, reward: 50000 }, { sales: [{ total: 700, status: "done" }, { total: 400, status: "done" }, { total: 999, status: "void" }] }, st);
+  eq(p2.value, 1100, "penjualan tanpa void"); eq(p2.achieved, true, "tercapai");
+  const p3 = Calc.kpiProgress({ id: "k3", metric: "manual", target: 5, reward: 1 }, { manual: { k3: 5 } }, st);
+  eq(p3.achieved, true, "manual tercapai");
+  const pm = Calc.payrollMonth([
+    { kind: "daily", amount: 100000 }, { kind: "daily", amount: 100000 }, { kind: "bonus", amount: 20000 }, { kind: "deduction", amount: 5000 },
+  ], days, [{ prog: p2 }, { prog }], st);
+  eq(pm.gross, 200000 + 20000 + 50000, "gaji kotor = harian + bonus + KPI tercapai");
+  eq(pm.lateTotal, 62000, "potongan telat total");
+  eq(pm.net, 270000 - 62000 - 5000, "gaji bersih");
+  eq(pm.counts.late, 2, "dua hari telat");
 }
 
 console.log(`SEMUA TES LULUS (1 skenario manual + ${RUNS} skenario acak)`);

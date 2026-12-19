@@ -251,6 +251,7 @@ PAGES.kasir = async function () {
           p_note: null,
         }));
         const change = paid - t.total;
+        shopifyPush();   // kirim stok baru ke Shopify (diam-diam, tidak menghambat kasir)
         P.cart = []; P.disc = { type: "rp", value: 0 };
         renderCart();
         search(q.value);

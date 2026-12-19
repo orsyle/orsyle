@@ -18,37 +18,99 @@ const KINDS = {
 const kindBadge = (k) => `<span class="kind ${(KINDS[k] || KINDS.restock).cls}">${(KINDS[k] || KINDS.restock).label}</span>`;
 
 /* ---------- File bukti (dipakai Barang Datang & Bukti) ---------- */
+const DRIVE_PREFIX = "drive:";
+const useDrive = () => !!(CONFIG.DRIVE_SCRIPT_URL && CONFIG.DRIVE_SCRIPT_URL.trim());
+
+// Kompres foto di HP/komputer sebelum diunggah (maks 1600 px, JPEG kualitas 0.72). PDF tidak diubah.
+async function compressImage(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.72));
+    if (!blob || blob.size >= file.size) return file; // jangan membesarkan file
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch (e) { return file; }
+}
+async function sha256Hex(file) {
+  const buf = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const toBase64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = () => no(new Error("Gagal membaca file")); r.readAsDataURL(file); });
+async function driveCall(payload) {
+  const { data } = await sb.auth.getSession();
+  const token = data.session && data.session.access_token;
+  // text/plain agar tidak memicu preflight CORS di Apps Script
+  const res = await fetch(CONFIG.DRIVE_SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, token }) });
+  const j = await res.json();
+  if (!j.ok) throw new Error(j.error || "Google Drive menolak permintaan");
+  return j;
+}
+
 async function uploadDocument({ type, date, receiptId, trxId, note, file }) {
   if (!file || !file.size) throw new Error("Pilih file terlebih dahulu");
   if (file.size > MAX_FILE) throw new Error("Ukuran file maksimal 10 MB");
+  file = await compressImage(file);
+  const hash = await sha256Hex(file);
+  const base = { doc_type: type, doc_date: date, receipt_id: receiptId || null, trx_id: trxId || null, note: note || null, file_name: file.name, file_hash: hash, size_bytes: file.size };
+
+  // File yang sama persis sudah pernah diunggah -> pakai ulang, tidak unggah lagi
+  const dup = unwrap(await sb.from("documents").select("file_path, drive_id, storage").eq("file_hash", hash).limit(1));
+  if (dup.length) {
+    unwrap(await sb.from("documents").insert({ ...base, file_path: dup[0].file_path, drive_id: dup[0].drive_id, storage: dup[0].storage }));
+    return { reused: true };
+  }
+  if (useDrive()) {
+    const up = await driveCall({ action: "upload", category: type, month: date.slice(0, 7), name: file.name, mime: file.type, data: await toBase64(file) });
+    const ins = await sb.from("documents").insert({ ...base, file_path: DRIVE_PREFIX + up.id, drive_id: up.id, storage: "drive" });
+    if (ins.error) { try { await driveCall({ action: "delete", id: up.id }); } catch (e) {} throw new Error(ins.error.message); }
+    return {};
+  }
   const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_");
   const path = `${type}/${date.slice(0, 7)}/${crypto.randomUUID()}-${safeName}`;
   const up = await sb.storage.from("evidence").upload(path, file, { contentType: file.type || undefined });
   if (up.error) throw new Error(up.error.message);
-  const ins = await sb.from("documents").insert({
-    doc_type: type, doc_date: date, receipt_id: receiptId || null, trx_id: trxId || null, note: note || null, file_path: path, file_name: file.name,
-  });
+  const ins = await sb.from("documents").insert({ ...base, file_path: path, storage: "supabase" });
   if (ins.error) {
-    await sb.storage.from("evidence").remove([path]); // bersihkan jika gagal simpan data
+    await sb.storage.from("evidence").remove([path]);
     throw new Error(ins.error.message);
   }
+  return {};
 }
 async function viewDocument(path) {
   const w = window.open("about:blank", "_blank"); // dibuka dulu agar tidak diblokir browser HP
   try {
-    const { data, error } = await sb.storage.from("evidence").createSignedUrl(path, 300);
-    if (error) throw new Error(error.message);
-    if (w) w.location.href = data.signedUrl;
-    else window.open(data.signedUrl, "_blank");
+    let url;
+    if (String(path).startsWith(DRIVE_PREFIX)) {
+      const j = await driveCall({ action: "view", id: path.slice(DRIVE_PREFIX.length) });
+      const bytes = Uint8Array.from(atob(j.data), (c) => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes], { type: j.mime }));
+    } else {
+      const { data, error } = await sb.storage.from("evidence").createSignedUrl(path, 300);
+      if (error) throw new Error(error.message);
+      url = data.signedUrl;
+    }
+    if (w) w.location.href = url; else window.open(url, "_blank");
   } catch (e) {
     if (w) w.close();
     throw e;
   }
 }
 async function deleteDocument(d) {
-  const rm = await sb.storage.from("evidence").remove([d.file_path]);
-  if (rm.error) throw new Error(rm.error.message);
   unwrap(await sb.from("documents").delete().eq("id", d.id));
+  // Hapus file aslinya hanya jika tidak ada dokumen lain yang memakai file yang sama
+  const still = unwrap(await sb.from("documents").select("id").eq("file_path", d.file_path).limit(1));
+  if (still.length) return;
+  if (d.storage === "drive" || String(d.file_path).startsWith(DRIVE_PREFIX)) {
+    try { await driveCall({ action: "delete", id: d.drive_id || d.file_path.slice(DRIVE_PREFIX.length) }); } catch (e) { toast("Data dihapus, file di Drive gagal dihapus: " + e.message, true); }
+  } else {
+    await sb.storage.from("evidence").remove([d.file_path]);
+  }
 }
 
 /* ---------- Status kedatangan ---------- */
@@ -137,12 +199,12 @@ PAGES.dashboard = async function () {
     const s12 = Calc.monthlySeries(data, t, 12);
     charts = `<div class="grid g2 mb">
       ${card("Pendapatan vs laba bersih", "12 bulan terakhir", groupChart(s12.map((x) => fmtMonth(x.month)), [
-        { name: "Pendapatan", values: s12.map((x) => x.revenue), color: "#3b6cf6" },
-        { name: "Laba bersih", values: s12.map((x) => x.net), color: "#10b981" },
+        { name: "Pendapatan", values: s12.map((x) => x.revenue), color: "#161616" },
+        { name: "Laba bersih", values: s12.map((x) => x.net), color: "#8a8a8a" },
       ]), { footer: `${icon("clock", 14)} Laba bergantung pada persediaan akhir yang diisi` })}
       ${card("Uang masuk vs keluar " + t.slice(0, 4), "Perbandingan per bulan, tanpa transfer antar rekening", groupChart(["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"], [
-        { name: "Masuk", values: cyr.months.map((x) => x.in), color: "#10b981" },
-        { name: "Keluar", values: cyr.months.map((x) => x.out), color: "#ef4444" },
+        { name: "Masuk", values: cyr.months.map((x) => x.in), color: "#161616" },
+        { name: "Keluar", values: cyr.months.map((x) => x.out), color: "#9a9a9a" },
       ]), { footer: `${icon("swap", 14)} <a href="#" data-go="cashflow" style="color:inherit">Buka Cashflow</a>` })}
     </div>
     <div class="grid g2 mb">${checklistCard}${bestCard}</div>`;
@@ -154,7 +216,7 @@ PAGES.dashboard = async function () {
       ${stat("Penjualan hari ini", rp(salesTotal), `<b>${okSales.length}</b> transaksi`, "cart")}
       ${stat("Belum masuk stok", String(notInPos.length), "Barang datang", "truck")}
     </div>`;
-    charts = `<div class="grid g2 mb">${checklistCard}${bestCard}</div>`;
+    charts = `${await myPayHtml()}<div class="grid g2 mb">${checklistCard}${bestCard}</div>`;
   }
 
   const posTable = tbl(

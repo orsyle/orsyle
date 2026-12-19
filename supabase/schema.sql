@@ -1,5 +1,5 @@
 -- =====================================================================
---  ORSYLE BACK OFFICE v3 - Skema database Supabase (POS + stok)
+--  ORSYLE SYSTEM v3.2 - Skema database Supabase (POS + stok)
 --  Cara pakai: Supabase > SQL Editor > New query > paste SEMUA isi file
 --  ini > Run. Aman dijalankan ulang. Jika sebelumnya sudah menjalankan
 --  skema versi lama, jalankan dulu reset.sql.
@@ -475,7 +475,7 @@ create or replace function public.admin_create_user(
 ) returns uuid
 language plpgsql security definer set search_path = public, extensions, auth as $$
 declare
-  uid   uuid := gen_random_uuid();
+  uid   uuid;
   mail  text := lower(trim(p_email));
   uname text := split_part(lower(trim(p_email)), '@', 1);
 begin
@@ -490,25 +490,7 @@ begin
     raise exception 'Username sudah dipakai';
   end if;
 
-  insert into auth.users (
-    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
-    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
-    confirmation_token, recovery_token, email_change_token_new, email_change,
-    email_change_token_current, phone_change, phone_change_token, reauthentication_token
-  ) values (
-    '00000000-0000-0000-0000-000000000000', uid, 'authenticated', 'authenticated', mail,
-    extensions.crypt(p_password, extensions.gen_salt('bf')), now(),
-    '{"provider":"email","providers":["email"]}'::jsonb,
-    jsonb_build_object('full_name', coalesce(nullif(trim(p_full_name), ''), uname)),
-    now(), now(), '', '', '', '', '', '', '', ''
-  );
-
-  insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
-  values (
-    gen_random_uuid(), uid, uid::text,
-    jsonb_build_object('sub', uid::text, 'email', mail, 'email_verified', true),
-    'email', now(), now(), now()
-  );
+  uid := public._create_auth_user(mail, p_password, p_full_name);
 
   -- profil dibuat oleh trigger; aktifkan & set peran
   update public.profiles
@@ -1297,3 +1279,337 @@ drop policy if exists "evidence_delete_owner" on storage.objects;
 create policy "evidence_delete_owner" on storage.objects
   for delete to authenticated
   using (bucket_id = 'evidence' and public.is_owner());
+
+
+-- =====================================================================
+-- v3.2  Akun tanpa email, gaji & KPI, Google Drive, Shopify
+-- =====================================================================
+
+-- ---------- Pembuatan akun auth (dipakai Owner & pembuatan Owner pertama) ----------
+create or replace function public._create_auth_user(p_email text, p_password text, p_full_name text)
+returns uuid
+language plpgsql security definer set search_path = public, extensions, auth as $$
+declare
+  uid  uuid := gen_random_uuid();
+  mail text := lower(trim(p_email));
+begin
+  insert into auth.users (
+    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change_token_new, email_change,
+    email_change_token_current, phone_change, phone_change_token, reauthentication_token
+  ) values (
+    '00000000-0000-0000-0000-000000000000', uid, 'authenticated', 'authenticated', mail,
+    extensions.crypt(p_password, extensions.gen_salt('bf')), now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    jsonb_build_object('full_name', coalesce(nullif(trim(p_full_name), ''), split_part(mail, '@', 1))),
+    now(), now(), '', '', '', '', '', '', '', ''
+  );
+  insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+  values (
+    gen_random_uuid(), uid, uid::text,
+    jsonb_build_object('sub', uid::text, 'email', mail, 'email_verified', true),
+    'email', now(), now(), now()
+  );
+  return uid;
+end;
+$$;
+revoke all on function public._create_auth_user(text, text, text) from public, anon, authenticated;
+
+-- Akun Owner pertama hanya dengan username + PIN (hanya boleh jika belum ada akun sama sekali)
+create or replace function public.bootstrap_owner(p_username text, p_pin text, p_full_name text)
+returns uuid
+language plpgsql security definer set search_path = public, extensions, auth as $$
+declare
+  uname text := lower(trim(p_username));
+  uid uuid;
+begin
+  if exists (select 1 from public.profiles) then raise exception 'Akun Owner sudah ada'; end if;
+  if uname !~ '^[a-z0-9._-]{3,30}$' then raise exception 'Username 3-30 karakter: huruf kecil, angka, titik, strip'; end if;
+  if p_pin !~ '^[0-9]{6}$' then raise exception 'PIN harus 6 angka'; end if;
+  uid := public._create_auth_user(uname || '@orsyle.local', p_pin, p_full_name);
+  update public.profiles set active = true, role = 'owner' where id = uid;
+  return uid;
+end;
+$$;
+revoke all on function public.bootstrap_owner(text, text, text) from public;
+grant execute on function public.bootstrap_owner(text, text, text) to anon, authenticated;
+
+-- ---------- Gaji, potongan telat, KPI ----------
+alter table public.profiles add column if not exists daily_rate numeric(14,2) not null default 0;
+alter table public.profiles add column if not exists off_days smallint[] not null default '{}';   -- 0=Minggu .. 6=Sabtu
+alter table public.settings add column if not exists late_fee_per_min numeric(12,2) not null default 1000;
+alter table public.settings add column if not exists late_max_min integer not null default 50;
+alter table public.settings add column if not exists late_grace_min integer not null default 0;
+
+create table if not exists public.payroll_entries (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  work_date   date not null,
+  kind        text not null default 'daily' check (kind in ('daily', 'bonus', 'deduction')),
+  amount      numeric(14,2) not null check (amount >= 0),
+  note        text,
+  created_by  uuid default auth.uid() references public.profiles(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists idx_pay_user_date on public.payroll_entries (user_id, work_date);
+-- satu gaji harian per orang per hari (bonus & potongan boleh lebih dari satu)
+create unique index if not exists uq_pay_daily on public.payroll_entries (user_id, work_date) where kind = 'daily';
+
+create table if not exists public.kpis (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  metric      text not null check (metric in ('ontime_days', 'sales_total', 'checklist_done', 'manual')),
+  target      numeric(16,2) not null check (target > 0),
+  reward      numeric(14,2) not null check (reward >= 0),
+  user_id     uuid references public.profiles(id) on delete cascade,   -- kosong = berlaku untuk semua karyawan
+  active      boolean not null default true,
+  note        text,
+  created_at  timestamptz not null default now()
+);
+create table if not exists public.kpi_results (
+  kpi_id   uuid not null references public.kpis(id) on delete cascade,
+  user_id  uuid not null references public.profiles(id) on delete cascade,
+  month    text not null check (month ~ '^[0-9]{4}-[0-9]{2}$'),
+  value    numeric(16,2) not null default 0,
+  primary key (kpi_id, user_id, month)
+);
+
+alter table public.payroll_entries enable row level security;
+alter table public.kpis            enable row level security;
+alter table public.kpi_results     enable row level security;
+drop policy if exists "pay_select" on public.payroll_entries;
+create policy "pay_select" on public.payroll_entries for select to authenticated using (user_id = auth.uid() or public.is_owner());
+drop policy if exists "pay_write_owner" on public.payroll_entries;
+create policy "pay_write_owner" on public.payroll_entries for all to authenticated using (public.is_owner()) with check (public.is_owner());
+drop policy if exists "kpi_select" on public.kpis;
+create policy "kpi_select" on public.kpis for select to authenticated using (public.is_active());
+drop policy if exists "kpi_write_owner" on public.kpis;
+create policy "kpi_write_owner" on public.kpis for all to authenticated using (public.is_owner()) with check (public.is_owner());
+drop policy if exists "kpir_select" on public.kpi_results;
+create policy "kpir_select" on public.kpi_results for select to authenticated using (user_id = auth.uid() or public.is_owner());
+drop policy if exists "kpir_write_owner" on public.kpi_results;
+create policy "kpir_write_owner" on public.kpi_results for all to authenticated using (public.is_owner()) with check (public.is_owner());
+
+-- ---------- Dokumen: penyimpanan Google Drive, hash anti-duplikat ----------
+alter table public.documents add column if not exists storage text not null default 'supabase' check (storage in ('supabase', 'drive'));
+alter table public.documents add column if not exists drive_id text;
+alter table public.documents add column if not exists file_hash text;
+alter table public.documents add column if not exists size_bytes integer;
+create index if not exists idx_doc_hash on public.documents (file_hash);
+
+-- ---------- Shopify: stok satu sumber (sistem ini), dikirim sebagai angka mutlak ----------
+alter table public.stock_movements drop constraint if exists stock_movements_kind_check;
+alter table public.stock_movements add constraint stock_movements_kind_check
+  check (kind in ('opening', 'receipt', 'sale', 'void', 'adjust', 'opname', 'online', 'online_return'));
+
+alter table public.items add column if not exists shopify_variant_id text;
+alter table public.items add column if not exists shopify_inventory_item_id text;
+create unique index if not exists uq_items_shopify_variant on public.items (shopify_variant_id) where shopify_variant_id is not null;
+
+create table if not exists public.shopify_settings (
+  id             smallint primary key default 1 check (id = 1),
+  enabled        boolean not null default false,
+  shop_domain    text,
+  location_id    text,
+  last_push_at   timestamptz,
+  last_event_at  timestamptz,
+  last_error     text,
+  last_error_at  timestamptz
+);
+insert into public.shopify_settings (id) values (1) on conflict (id) do nothing;
+
+create table if not exists public.shopify_queue (
+  item_id    uuid primary key references public.items(id) on delete cascade,
+  queued_at  timestamptz not null default clock_timestamp()
+);
+create table if not exists public.shopify_orders (
+  shopify_order_id  text primary key,
+  name              text,
+  status            text not null default 'open' check (status in ('open', 'cancelled')),
+  unmapped          jsonb not null default '[]',
+  created_at        timestamptz not null default now()
+);
+create table if not exists public.shopify_order_lines (
+  shopify_line_id   text primary key,
+  shopify_order_id  text not null references public.shopify_orders(shopify_order_id) on delete cascade,
+  item_id           uuid references public.items(id) on delete set null,
+  qty               integer not null,
+  restocked_qty     integer not null default 0
+);
+create table if not exists public.shopify_refunds (
+  refund_id   text primary key,
+  created_at  timestamptz not null default now()
+);
+
+alter table public.shopify_settings    enable row level security;
+alter table public.shopify_queue       enable row level security;
+alter table public.shopify_orders      enable row level security;
+alter table public.shopify_order_lines enable row level security;
+alter table public.shopify_refunds     enable row level security;
+drop policy if exists "shop_set_owner" on public.shopify_settings;
+create policy "shop_set_owner" on public.shopify_settings for select to authenticated using (public.is_owner());
+drop policy if exists "shop_ord_owner" on public.shopify_orders;
+create policy "shop_ord_owner" on public.shopify_orders for select to authenticated using (public.is_owner());
+-- (queue, lines, refunds: tanpa kebijakan = hanya service role / fungsi database)
+
+-- setiap perubahan stok pada barang yang terhubung -> masuk antrean kirim (satu baris per barang, tidak dobel)
+create or replace function public.shopify_enqueue()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.shopify_inventory_item_id is not null
+     and (select enabled from public.shopify_settings where id = 1) then
+    insert into public.shopify_queue (item_id, queued_at) values (new.id, clock_timestamp())
+    on conflict (item_id) do update set queued_at = excluded.queued_at;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_shopify_enqueue on public.items;
+create trigger trg_shopify_enqueue after update of qty_on_hand on public.items
+  for each row when (old.qty_on_hand is distinct from new.qty_on_hand)
+  execute function public.shopify_enqueue();
+
+-- Pesanan / pembatalan / refund dari Shopify. Aman dipanggil berulang (idempoten) dan tidak peduli urutan kedatangan.
+create or replace function public.shopify_order_event(p_topic text, p_payload jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  oid text; oname text; rc integer; st text; li jsonb; r jsonb; ln record;
+  itm uuid; q integer; rest integer; unm jsonb := '[]'; n integer := 0;
+begin
+  update public.shopify_settings set last_event_at = now() where id = 1;
+
+  if p_topic = 'orders/create' then
+    oid := p_payload->>'id'; oname := coalesce(p_payload->>'name', '#' || oid);
+    if oid is null then raise exception 'payload tanpa id'; end if;
+    insert into public.shopify_orders (shopify_order_id, name) values (oid, oname) on conflict do nothing;
+    get diagnostics rc = row_count;
+    if rc = 0 then return jsonb_build_object('status', 'duplicate'); end if;
+    for li in select * from jsonb_array_elements(coalesce(p_payload->'line_items', '[]')) loop
+      q := coalesce((li->>'quantity')::integer, 0);
+      if q <= 0 then continue; end if;
+      select id into itm from public.items where shopify_variant_id = li->>'variant_id';
+      if itm is null then
+        unm := unm || jsonb_build_array(jsonb_build_object('line', li->>'id', 'variant', li->>'variant_id', 'title', li->>'title', 'qty', q));
+        continue;
+      end if;
+      insert into public.shopify_order_lines (shopify_line_id, shopify_order_id, item_id, qty)
+        values (li->>'id', oid, itm, q) on conflict do nothing;
+      get diagnostics rc = row_count;
+      if rc = 1 then
+        insert into public.stock_movements (item_id, qty, kind, note, created_by)
+          values (itm, -q, 'online', 'Shopify ' || oname, null);
+        n := n + 1;
+      end if;
+    end loop;
+    update public.shopify_orders set unmapped = unm where shopify_order_id = oid;
+    return jsonb_build_object('status', 'ok', 'lines', n, 'unmapped', jsonb_array_length(unm));
+
+  elsif p_topic = 'orders/cancelled' then
+    oid := p_payload->>'id'; oname := coalesce(p_payload->>'name', '#' || oid);
+    insert into public.shopify_orders (shopify_order_id, name, status) values (oid, oname, 'cancelled') on conflict do nothing;
+    get diagnostics rc = row_count;
+    if rc = 1 then return jsonb_build_object('status', 'cancel_before_create'); end if;   -- pembatalan tiba lebih dulu
+    select status, name into st, oname from public.shopify_orders where shopify_order_id = oid for update;
+    if st = 'cancelled' then return jsonb_build_object('status', 'duplicate'); end if;
+    for ln in select * from public.shopify_order_lines where shopify_order_id = oid and restocked_qty < qty and item_id is not null for update loop
+      insert into public.stock_movements (item_id, qty, kind, note, created_by)
+        values (ln.item_id, ln.qty - ln.restocked_qty, 'online_return', 'Batal Shopify ' || oname, null);
+      update public.shopify_order_lines set restocked_qty = qty where shopify_line_id = ln.shopify_line_id;
+      n := n + 1;
+    end loop;
+    update public.shopify_orders set status = 'cancelled' where shopify_order_id = oid;
+    return jsonb_build_object('status', 'ok', 'lines', n);
+
+  elsif p_topic = 'refunds/create' then
+    oid := p_payload->>'order_id';
+    select name into oname from public.shopify_orders where shopify_order_id = oid;
+    if not found then return jsonb_build_object('status', 'order_unknown'); end if;   -- pemanggil membalas error agar Shopify mengulang
+    insert into public.shopify_refunds (refund_id) values (p_payload->>'id') on conflict do nothing;
+    get diagnostics rc = row_count;
+    if rc = 0 then return jsonb_build_object('status', 'duplicate'); end if;
+    for r in select * from jsonb_array_elements(coalesce(p_payload->'refund_line_items', '[]')) loop
+      if coalesce(r->>'restock_type', 'no_restock') not in ('return', 'cancel', 'legacy_restock') then continue; end if;
+      select * into ln from public.shopify_order_lines where shopify_line_id = r->>'line_item_id' for update;
+      if not found or ln.item_id is null then continue; end if;
+      rest := least(coalesce((r->>'quantity')::integer, 0), ln.qty - ln.restocked_qty);
+      if rest > 0 then
+        insert into public.stock_movements (item_id, qty, kind, note, created_by)
+          values (ln.item_id, rest, 'online_return', 'Refund Shopify ' || oname, null);
+        update public.shopify_order_lines set restocked_qty = restocked_qty + rest where shopify_line_id = ln.shopify_line_id;
+        n := n + 1;
+      end if;
+    end loop;
+    return jsonb_build_object('status', 'ok', 'lines', n);
+  end if;
+  return jsonb_build_object('status', 'ignored');
+end;
+$$;
+
+-- antrean kirim stok (dibaca Edge Function)
+create or replace function public.shopify_pending(p_limit integer default 50)
+returns table (item_id uuid, inventory_item_id text, qty integer, queued_at timestamptz)
+language sql security definer set search_path = public as $$
+  select q.item_id, i.shopify_inventory_item_id, i.qty_on_hand, q.queued_at
+    from public.shopify_queue q join public.items i on i.id = q.item_id
+   where i.shopify_inventory_item_id is not null
+   order by q.queued_at limit greatest(1, least(p_limit, 200));
+$$;
+create or replace function public.shopify_done(p_item uuid, p_queued_at timestamptz)
+returns void language sql security definer set search_path = public as $$
+  delete from public.shopify_queue where item_id = p_item and queued_at = p_queued_at;   -- jika berubah lagi, biarkan masuk antrean
+  ;
+$$;
+create or replace function public.shopify_queue_all()
+returns integer language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  insert into public.shopify_queue (item_id, queued_at)
+    select id, clock_timestamp() from public.items where shopify_inventory_item_id is not null
+  on conflict (item_id) do update set queued_at = excluded.queued_at;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+create or replace function public.shopify_set_state(p_enabled boolean, p_domain text, p_location text, p_error text, p_pushed boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update public.shopify_settings set
+    enabled = coalesce(p_enabled, enabled),
+    shop_domain = coalesce(p_domain, shop_domain),
+    location_id = coalesce(p_location, location_id),
+    last_push_at = case when p_pushed then now() else last_push_at end,
+    last_error = case when p_pushed then null else p_error end,
+    last_error_at = case when p_error is not null then now() else last_error_at end
+  where id = 1;
+end;
+$$;
+create or replace function public.shopify_save_mapping(p_rows jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare r jsonb; n integer := 0;
+begin
+  for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
+    update public.items set shopify_variant_id = r->>'variant_id', shopify_inventory_item_id = r->>'inventory_item_id'
+     where id = (r->>'item_id')::uuid;
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.shopify_order_event(text, jsonb)       from public, anon, authenticated;
+revoke all on function public.shopify_pending(integer)               from public, anon, authenticated;
+revoke all on function public.shopify_done(uuid, timestamptz)        from public, anon, authenticated;
+revoke all on function public.shopify_queue_all()                    from public, anon, authenticated;
+revoke all on function public.shopify_set_state(boolean, text, text, text, boolean) from public, anon, authenticated;
+revoke all on function public.shopify_save_mapping(jsonb)            from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.shopify_order_event(text, jsonb)       to service_role;
+    grant execute on function public.shopify_pending(integer)               to service_role;
+    grant execute on function public.shopify_done(uuid, timestamptz)        to service_role;
+    grant execute on function public.shopify_queue_all()                    to service_role;
+    grant execute on function public.shopify_set_state(boolean, text, text, text, boolean) to service_role;
+    grant execute on function public.shopify_save_mapping(jsonb)            to service_role;
+  end if;
+end $$;

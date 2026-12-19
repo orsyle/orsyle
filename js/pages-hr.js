@@ -178,6 +178,13 @@ PAGES.absensi = async function () {
     <button class="btn" id="btn-out" ${!todayRow || todayRow.check_out ? "disabled" : ""}>Absen Pulang</button></div>`);
 
   let summary = "";
+  {
+    const settings = unwrap(await sb.from("settings").select("*").eq("id", 1).single());
+    const people = owner ? unwrap(await sb.from("profiles").select("*").eq("active", true).order("created_at")) : [me];
+    const daysBy = {};
+    people.forEach((p) => (daysBy[p.id] = Calc.attendanceDays(p, m, rows, today(), settings)));
+    summary = card("Rekap bulanan " + monthLabel(m), "Hijau = tepat waktu · kuning = telat · merah = tidak masuk", attGridHtml(people, daysBy, m));
+  }
   if (owner) {
     const agg = {};
     rows.forEach((r) => {
@@ -185,7 +192,7 @@ PAGES.absensi = async function () {
       a.days++; a.late += r.late_minutes || 0; a.early += r.early_leave_minutes || 0;
       if (r.late_minutes > 0) a.lateDays++;
     });
-    summary = card("Ringkasan bulan ini", "", tbl(
+    summary += card("Ringkasan bulan ini", "", tbl(
       [{ h: "Karyawan" }, { h: "Hari hadir", cls: "right" }, { h: "Hari terlambat", cls: "right" }, { h: "Menit terlambat", cls: "right" }, { h: "Menit pulang cepat", cls: "right" }],
       Object.keys(agg).map((id) => [esc(names[id] || "-"), String(agg[id].days), String(agg[id].lateDays), String(agg[id].late), String(agg[id].early)]),
       { empty: "Belum ada data." }));

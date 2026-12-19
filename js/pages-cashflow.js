@@ -35,9 +35,9 @@ PAGES.cashflow = async function () {
       { h: `<b>${rp(cy.totalIn)}</b>`, c: "right" }, { h: `<b>${rp(cy.totalOut)}</b>`, c: "right" }, { h: `<b>${rp(cy.totalIn - cy.totalOut)}</b>`, c: "right" }]);
     body = `${stats}
       ${card("Perbandingan per bulan", "Uang masuk vs keluar, dan arus bersih", groupChart(labels, [
-        { name: "Masuk", values: cy.months.map((m) => m.in), color: "#10b981" },
-        { name: "Keluar", values: cy.months.map((m) => m.out), color: "#ef4444" },
-        { name: "Arus bersih", values: cy.months.map((m) => m.net), color: "#3b6cf6" },
+        { name: "Masuk", values: cy.months.map((m) => m.in), color: "#161616" },
+        { name: "Keluar", values: cy.months.map((m) => m.out), color: "#9a9a9a" },
+        { name: "Arus bersih", values: cy.months.map((m) => m.net), color: "#5a5a5a" },
       ]))}
       <div class="mt"></div>
       ${card("Ringkasan per bulan", "Saldo akhir tiap rekening. Ketuk nama bulan untuk membuka bukunya", tbl(heads, rows))}`;
@@ -77,6 +77,7 @@ PAGES.cashflow = async function () {
           <label>Kategori <select name="coa_code" id="cf-coa" required>${coaOpts("out")}</select></label>
           <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" required></label>
           <label class="full">Keterangan <input name="description" placeholder="Opsional"></label>
+          <label class="full">Bukti transaksi (foto / PDF, opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
         </div><button class="btn dark" type="submit">Simpan</button></form>`)}
       <div class="mt"></div>
       ${card("Buku " + esc(acc ? acc.name : "") + " · " + MON_LONG[+month.slice(5) - 1] + " " + year, "Saldo berjalan",
@@ -101,10 +102,15 @@ PAGES.cashflow = async function () {
       safe(async () => {
         const f = new FormData(e.target);
         if (!f.get("coa_code")) throw new Error("Pilih kategori");
-        unwrap(await sb.from("transactions").insert({
+        const row = unwrap(await sb.from("transactions").insert({
           trx_date: f.get("trx_date"), coa_code: f.get("coa_code"), account_id: state._cf.accId,
           direction: f.get("direction"), amount: Number(f.get("amount")), description: f.get("description").trim() || null,
-        }));
+        }).select("id").single());
+        const file = f.get("file");
+        if (file && file.size) {
+          try { await uploadDocument({ type: "bukti_transaksi", date: f.get("trx_date"), trxId: row.id, note: null, file }); }
+          catch (err) { toast("Transaksi tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("cashflow"); return; }
+        }
         toast("Tersimpan");
         go("cashflow");
       });

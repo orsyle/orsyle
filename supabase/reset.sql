@@ -1,5 +1,5 @@
 -- =====================================================================
---  ORSYLE BACK OFFICE - RESET
+--  ORSYLE SYSTEM - RESET
 --  HANYA jalankan file ini jika ingin MENGHAPUS SEMUA DATA aplikasi dan
 --  mulai dari awal (mis. sebelumnya sudah menjalankan skema versi lama).
 --  File ini menghapus semua tabel aplikasi DAN semua akun login.
@@ -19,6 +19,14 @@ drop table if exists public.pos_settings          cascade;
 drop table if exists public.item_costs            cascade;
 drop table if exists public.items                 cascade;
 drop sequence if exists public.item_barcode_seq;
+drop table if exists public.shopify_refunds       cascade;
+drop table if exists public.shopify_order_lines   cascade;
+drop table if exists public.shopify_orders        cascade;
+drop table if exists public.shopify_queue         cascade;
+drop table if exists public.shopify_settings      cascade;
+drop table if exists public.kpi_results           cascade;
+drop table if exists public.kpis                  cascade;
+drop table if exists public.payroll_entries       cascade;
 drop table if exists public.shift_reports         cascade;
 drop table if exists public.checklist_logs        cascade;
 drop table if exists public.checklist_templates   cascade;
@@ -58,6 +66,15 @@ drop function if exists public.guard_receipt_payment()                   cascade
 drop function if exists public.recompute_receipt_totals()                cascade;
 drop function if exists public.admin_create_user(text, text, text, text) cascade;
 drop function if exists public.admin_set_password(uuid, text)            cascade;
+drop function if exists public._create_auth_user(text, text, text)         cascade;
+drop function if exists public.bootstrap_owner(text, text, text)          cascade;
+drop function if exists public.shopify_enqueue()                          cascade;
+drop function if exists public.shopify_order_event(text, jsonb)           cascade;
+drop function if exists public.shopify_pending(integer)                   cascade;
+drop function if exists public.shopify_done(uuid, timestamptz)            cascade;
+drop function if exists public.shopify_queue_all()                        cascade;
+drop function if exists public.shopify_set_state(boolean, text, text, text, boolean) cascade;
+drop function if exists public.shopify_save_mapping(jsonb)                cascade;
 drop function if exists public.has_owner()                               cascade;
 drop function if exists public.is_owner()                                cascade;
 drop function if exists public.is_active()                               cascade;
