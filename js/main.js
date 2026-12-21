@@ -217,7 +217,8 @@ async function boot() {
   if (!isOwner() && currentPage === "dashboard") currentPage = "kasir";   // karyawan langsung ke kasir
   show("view-app");
   go(currentPage);
-  if (CONFIG.SHOPIFY_ENABLED) { shopifyPush(); if (!window._shTimer) window._shTimer = setInterval(shopifyPush, 3 * 60 * 1000); }
+  loadCustomers();
+  if (CONFIG.SHOPIFY_ENABLED) { shopifyPush(); if (!window._shTimer) window._shTimer = setInterval(shopifyPush, 60 * 1000); }
 }
 
 sb.auth.onAuthStateChange((event) => {

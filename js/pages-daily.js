@@ -26,12 +26,12 @@ const dayName = (d) => dayNames[new Date(d + "T00:00:00").getDay()];
 
 // Isi angka dari penjualan POS pada tanggal itu, dibagi per shift menurut jam mulai Shift 2
 async function posForDay(date) {
-  const shifts = unwrap(await sb.from("shifts").select("*").eq("active", true).order("start_time"));
+  const shifts = unwrap(await sb.from("shifts").select("*").eq("active", true).order("start_time")).filter((s) => s.auto_pick !== false);
   const cut = shifts[1] ? toMin(shifts[1].start_time) : 13 * 60;
   const pm = unwrap(await sb.from("payment_methods").select("name, is_cash"));
   const cashByName = {};
   pm.forEach((m) => (cashByName[m.name.toLowerCase()] = m.is_cash));
-  const sales = unwrap(await sb.from("sales").select("total, status, sold_at, sale_payments(method_name, amount)").eq("sale_date", date).limit(1000));
+  const sales = unwrap(await sb.from("sales").select("total, status, sold_at, sale_payments(method_name, amount)").eq("sale_date", date).eq("channel", "toko").limit(1000));
   const out = { 1: { sales: 0, qris: 0, debit: 0, other_noncash: 0, n: 0 }, 2: { sales: 0, qris: 0, debit: 0, other_noncash: 0, n: 0 }, cut };
   sales.filter((s) => s.status === "done").forEach((s) => {
     const d = new Date(s.sold_at), n = d.getHours() * 60 + d.getMinutes() >= cut ? 2 : 1;
@@ -109,14 +109,14 @@ async function dailyForm() {
       <div class="card-h"><div><h3>${shiftName(n)}</h3><span class="sub">${reps[n] ? (c.closed ? "Sudah closing" : "Tersimpan, belum closing") : "Belum diisi"}</span></div>
         <button type="button" class="btn small" data-pos="${n}">Isi dari POS</button></div>
       <div class="card-b">
-        <label>PIC (penanggung jawab) <input data-s="${n}" name="pic" list="pic-list" value="${esc(r.pic || "")}" placeholder="Nama"></label>
+        <label>PIC (penanggung jawab) <input data-s="${n}" name="pic" list="pic-list" value="${esc(r.pic || "")}" placeholder="Isi nama PIC"></label>
         <div class="fgrid">${SH_FIELDS.map(([k, l]) => inp(k, l)).join("")}</div>
         <div class="calc-line"><span>Total Cash</span><b data-o="cash">${rp(c.cash)}</b></div>
         <div class="fgrid">${inp("cash_over", "Uang Lebih")}${inp("cash_short", "Uang Kurang")}</div>
         <div class="calc-line"><span>Cash Seharusnya</span><b data-o="should">${rp(c.should)}</b></div>
-        <label>Cash Saat Ini (hasil hitung uang di laci)<input type="number" inputmode="decimal" step="any" min="0" data-s="${n}" name="cash_actual" value="${c.closed ? num0(r.cash_actual) : ""}" placeholder="Isi saat closing"></label>
+        <label>Cash Saat Ini (hasil hitung uang di laci)<input type="number" inputmode="decimal" step="any" min="0" data-s="${n}" name="cash_actual" value="${c.closed ? num0(r.cash_actual) : ""}" placeholder="Isi hasil hitung saat closing"></label>
         <div class="calc-line big"><span>Selisih</span><span data-o="diff">${diffHtml(c.diff)}</span></div>
-        <label>Keterangan<input data-s="${n}" name="note" value="${esc(r.note || "")}" placeholder="Opsional"></label>
+        <label>Keterangan<input data-s="${n}" name="note" value="${esc(r.note || "")}" placeholder="Isi catatan (opsional)"></label>
         <button type="button" class="btn dark" data-save="${n}">Simpan ${shiftName(n)}</button>
       </div></div>`;
   };

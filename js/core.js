@@ -267,18 +267,26 @@ const NAV = [
   { key: "daily", label: "Report Daily", icon: "calendar" },
   { key: "produk", label: "Barang & Stok", icon: "tag" },
   { key: "opname", label: "Stock Opname", icon: "clipboard" },
-  { key: "barang", label: "Barang Datang", icon: "truck" },
-  { key: "bukti", label: "Bukti Transaksi", icon: "file" },
+  { key: "permintaan", label: "Permintaan", icon: "clipboard" },
+  { key: "restock", label: "Saran Restock", icon: "alert" },
+  { key: "retur", label: "Retur Brand", icon: "back" },
+  { key: "pelanggan", label: "Pelanggan", icon: "users" },
+  { key: "barang", label: "Form Receiving", icon: "truck" },
+  { key: "analisa", label: "Analisa Produk", icon: "trend", owner: true },
   { sec: "Keuangan", owner: true },
   { key: "kas", label: "Kas & Bank", icon: "wallet", owner: true },
   { key: "cashflow", label: "Cashflow", icon: "swap", owner: true },
+  { key: "hutang", label: "Hutang Brand", icon: "bank", owner: true },
   { key: "laporan", label: "Laporan Keuangan", icon: "chart", owner: true },
   { key: "aset", label: "Aset & Penyusutan", icon: "building", owner: true },
   { sec: "Pengaturan", owner: true },
   { key: "karyawan", label: "Karyawan", icon: "users", owner: true },
+  { key: "jadwal", label: "Jadwal", icon: "calendar", owner: true },
   { key: "gaji", label: "Gaji", icon: "cash", owner: true },
   { key: "kpi", label: "KPI", icon: "trend", owner: true },
   { key: "shopify", label: "Shopify", icon: "store", owner: true },
+  { key: "log", label: "Log Aktivitas", icon: "clipboard", owner: true },
+  { key: "cadangan", label: "Cadangan", icon: "file", owner: true },
   { key: "pengaturan", label: "Pengaturan", icon: "settings", owner: true },
 ];
 const BOTTOM_STAFF = ["kasir", "dashboard", "daily", "checklist"];
@@ -367,7 +375,16 @@ const toMin = (t) => {
 };
 // selisih menit bertanda, dinormalisasi ke rentang [-720, 720)
 const wrapDiff = (d) => ((((d + 720) % 1440) + 1440) % 1440) - 720;
+const DOWN = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+// Jadwal efektif seorang karyawan pada tanggal tertentu: {off, shift (objek atau null = otomatis), src}
+function resolveShift(user, date, sched, shifts) {
+  const s = Calc.scheduleFor(user, date, sched);
+  let shift = null;
+  if (!s.off && s.shift_id) shift = s.shift_id === "__full__" ? shifts.find((x) => x.auto_pick === false && x.active !== false) || null : shifts.find((x) => x.id === s.shift_id) || null;
+  return { ...s, shift };
+}
 function pickShift(shifts, now) {
+  shifts = shifts.filter((s) => s.auto_pick !== false);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   let best = null, bestDist = Infinity;
   shifts.forEach((s) => {

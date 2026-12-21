@@ -76,7 +76,7 @@ PAGES.cashflow = async function () {
           <label>Arah <select name="direction" id="cf-dir"><option value="out">Keluar</option><option value="in">Masuk</option></select></label>
           <label>Kategori <select name="coa_code" id="cf-coa" required>${coaOpts("out")}</select></label>
           <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" required></label>
-          <label class="full">Keterangan <input name="description" placeholder="Opsional"></label>
+          <label class="full">Keterangan <input name="description" placeholder="Isi keterangan (opsional)"></label>
           <label class="full">Bukti transaksi (foto / PDF, opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
         </div><button class="btn dark" type="submit">Simpan</button></form>`)}
       <div class="mt"></div>

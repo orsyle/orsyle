@@ -1471,39 +1471,76 @@ create trigger trg_shopify_enqueue after update of qty_on_hand on public.items
   execute function public.shopify_enqueue();
 
 -- Pesanan / pembatalan / refund dari Shopify. Aman dipanggil berulang (idempoten) dan tidak peduli urutan kedatangan.
+-- v3.5: pesanan juga otomatis menjadi PENJUALAN (channel online) dan masuk kas ke rekening Shopify bila sudah dipilih.
+create or replace function public._shopify_coa_in() returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select code from public.coa where code = '4-1200' and active), (select pos_sales_coa from public.settings where id = 1), '4-1100');
+$$;
 create or replace function public.shopify_order_event(p_topic text, p_payload jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   oid text; oname text; rc integer; st text; li jsonb; r jsonb; ln record;
   itm uuid; q integer; rest integer; unm jsonb := '[]'; n integer := 0;
+  v_acc uuid; v_sale uuid; v_no text; v_date date; v_sub numeric := 0; v_total numeric; v_price numeric; v_it public.items;
+  v_amt numeric; v_ref numeric; v_left numeric; v_paid numeric; v_ret text; pay record;
 begin
   update public.shopify_settings set last_event_at = now() where id = 1;
+  select account_id into v_acc from public.shopify_settings where id = 1;
+  select coalesce(pos_return_coa, '4-2100') into v_ret from public.settings where id = 1;
 
   if p_topic = 'orders/create' then
     oid := p_payload->>'id'; oname := coalesce(p_payload->>'name', '#' || oid);
     if oid is null then raise exception 'payload tanpa id'; end if;
-    insert into public.shopify_orders (shopify_order_id, name) values (oid, oname) on conflict do nothing;
+    v_date := coalesce(nullif(left(p_payload->>'created_at', 10), '')::date, current_date);
+    v_total := coalesce(nullif(p_payload->>'total_price', '')::numeric, 0);
+    insert into public.shopify_orders (shopify_order_id, name, total, order_date) values (oid, oname, v_total, v_date) on conflict do nothing;
     get diagnostics rc = row_count;
     if rc = 0 then return jsonb_build_object('status', 'duplicate'); end if;
+
+    v_sale := gen_random_uuid();
+    v_no := 'SH-' || regexp_replace(oname, '^#', '');
+    if exists (select 1 from public.sales where sale_no = v_no) then v_no := v_no || '-' || substr(oid, greatest(length(oid) - 3, 1)); end if;
+    insert into public.sales (id, sale_no, sale_date, customer, note, cashier_name, channel)
+    values (v_sale, v_no, v_date,
+            nullif(trim(concat_ws(' ', p_payload#>>'{customer,first_name}', p_payload#>>'{customer,last_name}')), ''),
+            'Pesanan website ' || oname, 'Shopify', 'online');
+
     for li in select * from jsonb_array_elements(coalesce(p_payload->'line_items', '[]')) loop
       q := coalesce((li->>'quantity')::integer, 0);
       if q <= 0 then continue; end if;
+      v_price := coalesce(nullif(li->>'price', '')::numeric, 0);
       select id into itm from public.items where shopify_variant_id = li->>'variant_id';
       if itm is null then
         unm := unm || jsonb_build_array(jsonb_build_object('line', li->>'id', 'variant', li->>'variant_id', 'title', li->>'title', 'qty', q));
+        insert into public.sale_items (sale_id, item_id, name, detail, qty, unit_price, line_total)
+        values (v_sale, null, coalesce(li->>'title', 'Produk website'), nullif(li->>'variant_title', ''), q, v_price, q * v_price);
+        v_sub := v_sub + q * v_price;
         continue;
       end if;
+      select * into v_it from public.items where id = itm;
+      insert into public.sale_items (sale_id, item_id, name, detail, barcode, qty, unit_price, line_total)
+      values (v_sale, itm, v_it.name, nullif(concat_ws(' / ', v_it.color, v_it.size), ''), v_it.barcode, q, v_price, q * v_price);
+      v_sub := v_sub + q * v_price;
       insert into public.shopify_order_lines (shopify_line_id, shopify_order_id, item_id, qty)
         values (li->>'id', oid, itm, q) on conflict do nothing;
       get diagnostics rc = row_count;
       if rc = 1 then
-        insert into public.stock_movements (item_id, qty, kind, note, created_by)
-          values (itm, -q, 'online', 'Shopify ' || oname, null);
+        insert into public.stock_movements (item_id, move_date, qty, kind, ref_type, ref_id, note, created_by)
+          values (itm, v_date, -q, 'online', 'sale', v_sale, 'Shopify ' || oname, null);
         n := n + 1;
       end if;
     end loop;
-    update public.shopify_orders set unmapped = unm where shopify_order_id = oid;
+    if v_total > v_sub then   -- ongkir / biaya lain
+      insert into public.sale_items (sale_id, item_id, name, qty, unit_price, line_total)
+      values (v_sale, null, 'Ongkir & biaya lain', 1, v_total - v_sub, v_total - v_sub);
+      v_sub := v_total;
+    end if;
+    update public.sales set subtotal = v_sub, discount = greatest(v_sub - v_total, 0), total = v_total, paid = v_total where id = v_sale;
+    if v_acc is not null and v_total > 0 then
+      insert into public.sale_payments (sale_id, method_name, account_id, amount) values (v_sale, 'Shopify', v_acc, v_total);
+      perform public._pos_book(v_date, v_acc, public._shopify_coa_in(), 'in', v_total, 'Rekap penjualan online Shopify');
+    end if;
+    update public.shopify_orders set unmapped = unm, sale_id = v_sale where shopify_order_id = oid;
     return jsonb_build_object('status', 'ok', 'lines', n, 'unmapped', jsonb_array_length(unm));
 
   elsif p_topic = 'orders/cancelled' then
@@ -1511,7 +1548,7 @@ begin
     insert into public.shopify_orders (shopify_order_id, name, status) values (oid, oname, 'cancelled') on conflict do nothing;
     get diagnostics rc = row_count;
     if rc = 1 then return jsonb_build_object('status', 'cancel_before_create'); end if;   -- pembatalan tiba lebih dulu
-    select status, name into st, oname from public.shopify_orders where shopify_order_id = oid for update;
+    select status, name, sale_id, refund_booked into st, oname, v_sale, v_ref from public.shopify_orders where shopify_order_id = oid for update;
     if st = 'cancelled' then return jsonb_build_object('status', 'duplicate'); end if;
     for ln in select * from public.shopify_order_lines where shopify_order_id = oid and restocked_qty < qty and item_id is not null for update loop
       insert into public.stock_movements (item_id, qty, kind, note, created_by)
@@ -1520,15 +1557,33 @@ begin
       n := n + 1;
     end loop;
     update public.shopify_orders set status = 'cancelled' where shopify_order_id = oid;
+    if v_sale is not null then
+      update public.sales set status = 'void', voided_at = now(), void_reason = 'Dibatalkan di Shopify' where id = v_sale and status = 'done';
+      v_left := coalesce(v_ref, 0);
+      for pay in select * from public.sale_payments where sale_id = v_sale and account_id is not null and amount > 0 loop
+        v_amt := greatest(pay.amount - v_left, 0); v_left := greatest(v_left - pay.amount, 0);
+        perform public._pos_book(public.today_local(), pay.account_id, v_ret, 'out', v_amt, 'Rekap pembatalan penjualan online Shopify');
+      end loop;
+    end if;
     return jsonb_build_object('status', 'ok', 'lines', n);
 
   elsif p_topic = 'refunds/create' then
     oid := p_payload->>'order_id';
-    select name into oname from public.shopify_orders where shopify_order_id = oid;
+    select name, sale_id, total, refund_booked into oname, v_sale, v_total, v_ref from public.shopify_orders where shopify_order_id = oid;
     if not found then return jsonb_build_object('status', 'order_unknown'); end if;   -- pemanggil membalas error agar Shopify mengulang
     insert into public.shopify_refunds (refund_id) values (p_payload->>'id') on conflict do nothing;
     get diagnostics rc = row_count;
     if rc = 0 then return jsonb_build_object('status', 'duplicate'); end if;
+    v_amt := (select coalesce(sum(coalesce(nullif(t->>'amount', '')::numeric, 0)), 0) from jsonb_array_elements(coalesce(p_payload->'transactions', '[]')) t where t->>'kind' = 'refund');
+    update public.shopify_orders set refunded = refunded + v_amt where shopify_order_id = oid;
+    if v_sale is not null and v_acc is not null and (select status from public.sales where id = v_sale) = 'done' then
+      select account_id into v_acc from public.sale_payments where sale_id = v_sale and account_id is not null limit 1;
+      v_amt := least(v_amt, v_total - coalesce(v_ref, 0));
+      if v_acc is not null and v_amt > 0 then
+        perform public._pos_book(public.today_local(), v_acc, v_ret, 'out', v_amt, 'Rekap refund penjualan online Shopify');
+        update public.shopify_orders set refund_booked = refund_booked + v_amt where shopify_order_id = oid;
+      end if;
+    end if;
     for r in select * from jsonb_array_elements(coalesce(p_payload->'refund_line_items', '[]')) loop
       if coalesce(r->>'restock_type', 'no_restock') not in ('return', 'cancel', 'legacy_restock') then continue; end if;
       select * into ln from public.shopify_order_lines where shopify_line_id = r->>'line_item_id' for update;
@@ -1613,3 +1668,338 @@ do $$ begin
     grant execute on function public.shopify_save_mapping(jsonb)            to service_role;
   end if;
 end $$;
+
+-- =====================================================================
+-- v3.3: jadwal libur / full shift, form receiving (PIC, defect)
+-- =====================================================================
+alter table public.shifts add column if not exists auto_pick boolean not null default true;  -- false = tidak dipilih otomatis saat absen (mis. Full shift, hanya lewat jadwal)
+insert into public.shifts (name, start_time, end_time, auto_pick)
+select 'Full (Pagi-Malam)', '09:00'::time, '21:00'::time, false
+where not exists (select 1 from public.shifts where auto_pick = false);
+
+alter table public.profiles add column if not exists full_days smallint[] not null default '{}';  -- hari full shift mingguan (0=Minggu..6=Sabtu)
+
+-- Jadwal per tanggal (menimpa pola mingguan). off = libur; selain itu wajib shift_id.
+create table if not exists public.work_schedule (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references public.profiles(id) on delete cascade,
+  work_date  date not null,
+  off        boolean not null default false,
+  shift_id   uuid references public.shifts(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (user_id, work_date),
+  check (off or shift_id is not null)
+);
+create index if not exists idx_sched_date on public.work_schedule (work_date);
+alter table public.work_schedule enable row level security;
+drop policy if exists "sched_select" on public.work_schedule;
+create policy "sched_select" on public.work_schedule for select to authenticated using (public.is_active());
+drop policy if exists "sched_write_owner" on public.work_schedule;
+create policy "sched_write_owner" on public.work_schedule for all to authenticated using (public.is_owner()) with check (public.is_owner());
+grant select, insert, update, delete on public.work_schedule to authenticated;
+
+alter table public.goods_receipts      add column if not exists pic text;
+alter table public.goods_receipt_items add column if not exists defect_qty integer not null default 0 check (defect_qty >= 0);
+
+-- Posting stok: yang masuk = diterima - defect
+create or replace function public.post_receipt_to_stock(p_receipt uuid)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.goods_receipts; l record; v_item uuid; v_cnt integer := 0; v_q integer;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  select * into r from public.goods_receipts where id = p_receipt for update;
+  if not found then raise exception 'Kedatangan tidak ditemukan'; end if;
+  if r.stock_posted then raise exception 'Kedatangan ini sudah dimasukkan ke stok'; end if;
+
+  for l in select * from public.goods_receipt_items where receipt_id = p_receipt and qty_received - defect_qty > 0 order by sort loop
+    v_q := l.qty_received - l.defect_qty;
+    v_item := l.item_id;
+    if v_item is null then
+      select id into v_item from public.items
+       where lower(name) = lower(trim(l.item_name))
+         and lower(coalesce(brand, ''))  = lower(coalesce(trim(r.brand), ''))
+         and lower(coalesce(color, ''))  = lower(coalesce(trim(l.color), ''))
+         and lower(coalesce(size, ''))   = lower(coalesce(trim(l.size), ''))
+       limit 1;
+    end if;
+    if v_item is null then
+      insert into public.items (name, brand, category, color, size, sell_price)
+      values (trim(l.item_name), nullif(trim(r.brand), ''), nullif(trim(l.category), ''),
+              nullif(trim(l.color), ''), nullif(trim(l.size), ''), coalesce(l.sell_price, 0))
+      returning id into v_item;
+    elsif coalesce(l.sell_price, 0) > 0 then
+      update public.items set sell_price = l.sell_price, active = true where id = v_item;
+    end if;
+    if coalesce(l.unit_cost, 0) > 0 then
+      insert into public.item_costs (item_id, cost) values (v_item, l.unit_cost)
+      on conflict (item_id) do update set cost = excluded.cost, updated_at = now();
+    end if;
+
+    update public.goods_receipt_items set item_id = v_item where id = l.id;
+    insert into public.stock_movements (item_id, move_date, qty, kind, ref_type, ref_id, note)
+    values (v_item, public.today_local(), v_q, 'receipt', 'receipt', p_receipt,
+            'Barang datang ' || coalesce(r.invoice_no, r.brand));
+    v_cnt := v_cnt + 1;
+  end loop;
+
+  update public.goods_receipts set stock_posted = true, stock_posted_at = now() where id = p_receipt;
+  return v_cnt;
+end;
+$$;
+revoke all on function public.post_receipt_to_stock(uuid) from public, anon;
+grant execute on function public.post_receipt_to_stock(uuid) to authenticated;
+
+-- =====================================================================
+-- v3.4: jatuh tempo hutang, retur brand, pelanggan, target penjualan,
+--       log aktivitas, pembukuan penjualan Shopify
+-- =====================================================================
+alter table public.goods_receipts add column if not exists due_date date;                 -- jatuh tempo pembayaran ke brand
+
+create table if not exists public.brand_returns (
+  id           uuid primary key default gen_random_uuid(),
+  return_date  date not null default current_date,
+  brand        text not null,
+  item_name    text not null,
+  size         text,
+  qty          integer not null check (qty > 0),
+  reason       text,
+  status       text not null default 'diajukan' check (status in ('diajukan', 'dikirim', 'diganti', 'selesai')),
+  note         text,
+  created_by   uuid default auth.uid() references public.profiles(id) on delete set null,
+  created_at   timestamptz not null default now()
+);
+create table if not exists public.customers (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  phone       text,
+  note        text,
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists uq_customer_name on public.customers (lower(name));
+create table if not exists public.sales_targets (
+  id       uuid primary key default gen_random_uuid(),
+  month    text not null check (month ~ '^\d{4}-\d{2}$'),
+  user_id  uuid references public.profiles(id) on delete cascade,     -- kosong = target toko
+  amount   numeric(16,2) not null check (amount >= 0)
+);
+create unique index if not exists uq_target on public.sales_targets (month, coalesce(user_id, '00000000-0000-0000-0000-000000000000'::uuid));
+create table if not exists public.audit_log (
+  id          bigserial primary key,
+  at          timestamptz not null default now(),
+  user_id     uuid,
+  user_name   text,
+  action      text not null,
+  table_name  text not null,
+  row_id      text,
+  detail      jsonb
+);
+create index if not exists idx_audit_at on public.audit_log (at desc);
+
+alter table public.settings add column if not exists locked_until date;                  -- tutup buku: transaksi sampai tanggal ini terkunci
+
+alter table public.shopify_orders add column if not exists total numeric(16,2) not null default 0;
+alter table public.shopify_orders add column if not exists refunded numeric(16,2) not null default 0;
+alter table public.shopify_orders add column if not exists order_date date not null default current_date;
+alter table public.shopify_orders add column if not exists booked_on date;
+
+alter table public.transactions drop constraint if exists transactions_source_check;
+alter table public.transactions add constraint transactions_source_check check (source in ('manual', 'pos', 'shopify'));
+
+-- RLS
+alter table public.brand_returns enable row level security;
+alter table public.customers     enable row level security;
+alter table public.sales_targets enable row level security;
+alter table public.audit_log     enable row level security;
+drop policy if exists "ret_select" on public.brand_returns;
+create policy "ret_select" on public.brand_returns for select to authenticated using (public.is_active());
+drop policy if exists "ret_insert" on public.brand_returns;
+create policy "ret_insert" on public.brand_returns for insert to authenticated with check (public.is_active());
+drop policy if exists "ret_update" on public.brand_returns;
+create policy "ret_update" on public.brand_returns for update to authenticated using (public.is_active()) with check (public.is_active());
+drop policy if exists "ret_delete" on public.brand_returns;
+create policy "ret_delete" on public.brand_returns for delete to authenticated using (public.is_owner());
+drop policy if exists "cus_select" on public.customers;
+create policy "cus_select" on public.customers for select to authenticated using (public.is_active());
+drop policy if exists "cus_insert" on public.customers;
+create policy "cus_insert" on public.customers for insert to authenticated with check (public.is_active());
+drop policy if exists "cus_update" on public.customers;
+create policy "cus_update" on public.customers for update to authenticated using (public.is_active()) with check (public.is_active());
+drop policy if exists "cus_delete" on public.customers;
+create policy "cus_delete" on public.customers for delete to authenticated using (public.is_owner());
+drop policy if exists "tgt_select" on public.sales_targets;
+create policy "tgt_select" on public.sales_targets for select to authenticated using (public.is_active());
+drop policy if exists "tgt_write" on public.sales_targets;
+create policy "tgt_write" on public.sales_targets for all to authenticated using (public.is_owner()) with check (public.is_owner());
+drop policy if exists "audit_select" on public.audit_log;
+create policy "audit_select" on public.audit_log for select to authenticated using (public.is_owner());
+grant select, insert, update, delete on public.brand_returns, public.customers, public.sales_targets to authenticated;
+grant select on public.audit_log to authenticated;
+
+-- (fitur tutup buku dibuang di v3.4; bersihkan sisa pemicu bila pernah terpasang)
+drop trigger if exists trg_lock_transactions on public.transactions;
+drop trigger if exists trg_lock_transfers on public.transfers;
+drop function if exists public.guard_locked_period() cascade;
+
+-- Log aktivitas: siapa mengubah apa
+create or replace function public.audit_row()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v jsonb; rid text; skip boolean := false;
+begin
+  if tg_table_name = 'transactions' then
+    if tg_op = 'DELETE' then skip := old.source <> 'manual'; else skip := new.source <> 'manual'; end if;   -- rekap POS / Shopify otomatis tidak dicatat
+  end if;
+  if skip then return coalesce(new, old); end if;
+  if tg_op = 'DELETE' then v := to_jsonb(old); else v := to_jsonb(new); end if;
+  rid := v->>'id';
+  if tg_op = 'UPDATE' then
+    select coalesce(jsonb_object_agg(n.key, jsonb_build_object('dari', o.value, 'jadi', n.value)), '{}'::jsonb) into v
+      from jsonb_each(to_jsonb(new)) n join jsonb_each(to_jsonb(old)) o on o.key = n.key
+     where n.value is distinct from o.value and n.key not in ('qty_on_hand', 'is_low', 'search', 'updated_at', 'stock_posted_at');
+    if v = '{}'::jsonb then return new; end if;
+  end if;
+  insert into public.audit_log (user_id, user_name, action, table_name, row_id, detail)
+  values (auth.uid(), (select coalesce(nullif(full_name, ''), username) from public.profiles where id = auth.uid()), lower(tg_op), tg_table_name, rid, v);
+  return coalesce(new, old);
+end;
+$$;
+do $$
+declare t text;
+begin
+  foreach t in array array['transactions', 'transfers', 'goods_receipts', 'receipt_payments', 'items', 'stock_opnames', 'profiles', 'payroll_entries', 'kpis', 'settings', 'coa', 'assets', 'brand_returns', 'sales_targets'] loop
+    execute format('drop trigger if exists trg_audit on public.%I', t);
+    execute format('create trigger trg_audit after insert or update or delete on public.%I for each row execute function public.audit_row()', t);
+  end loop;
+end $$;
+drop trigger if exists trg_audit on public.sales;
+create trigger trg_audit after update or delete on public.sales for each row execute function public.audit_row();
+
+-- (v3.5) pembukuan manual dibuang: pesanan Shopify langsung jadi penjualan + kas otomatis
+drop function if exists public.shopify_book_online(uuid);
+
+
+
+-- v3.5: penjualan Shopify otomatis masuk daftar penjualan & kas
+alter table public.sales add column if not exists channel text not null default 'toko';
+alter table public.shopify_settings add column if not exists account_id uuid references public.cash_accounts(id) on delete set null;
+alter table public.shopify_orders add column if not exists sale_id uuid references public.sales(id) on delete set null;
+alter table public.shopify_orders add column if not exists refund_booked numeric(16,2) not null default 0;
+
+-- Owner memilih rekening penerima uang Shopify. Penjualan online yang sudah masuk sebelum rekening dipilih ikut dibukukan.
+create or replace function public.shopify_set_account(p_account uuid)
+returns integer language plpgsql security definer set search_path = public as $$
+declare s record; n integer := 0;
+begin
+  if not public.is_owner() then raise exception 'Hanya Owner'; end if;
+  update public.shopify_settings set account_id = p_account where id = 1;
+  if p_account is null then return 0; end if;
+  for s in select * from public.sales sa where sa.channel = 'online' and sa.status = 'done' and sa.total > 0
+              and not exists (select 1 from public.sale_payments x where x.sale_id = sa.id) loop
+    insert into public.sale_payments (sale_id, method_name, account_id, amount) values (s.id, 'Shopify', p_account, s.total);
+    perform public._pos_book(s.sale_date, p_account, public._shopify_coa_in(), 'in', s.total, 'Rekap penjualan online Shopify');
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke all on function public.shopify_set_account(uuid) from public, anon;
+grant execute on function public.shopify_set_account(uuid) to authenticated;
+
+-- v3.5: Permintaan karyawan -> disetujui / ditolak Owner
+create table if not exists public.requests (
+  id            uuid primary key default gen_random_uuid(),
+  kind          text not null check (kind in ('stok', 'harga', 'batal', 'lainnya')),
+  item_id       uuid references public.items(id) on delete set null,
+  sale_id       uuid references public.sales(id) on delete set null,
+  new_qty       integer check (new_qty >= 0),
+  new_price     numeric(16,2) check (new_price >= 0),
+  summary       text,                                  -- ringkasan permintaan (terbaca tanpa join)
+  note          text,                                  -- alasan dari karyawan
+  status        text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  created_by    uuid default auth.uid() references public.profiles(id) on delete set null,
+  created_name  text,
+  created_at    timestamptz not null default now(),
+  decided_name  text,
+  decided_at    timestamptz,
+  decision_note text
+);
+create index if not exists idx_req_status on public.requests (status, created_at desc);
+alter table public.requests enable row level security;
+drop policy if exists "req_select" on public.requests;
+create policy "req_select" on public.requests for select to authenticated using (public.is_owner() or (public.is_active() and created_by = auth.uid()));
+drop policy if exists "req_delete" on public.requests;
+create policy "req_delete" on public.requests for delete to authenticated using (public.is_owner() or (created_by = auth.uid() and status = 'pending'));
+grant select, delete on public.requests to authenticated;
+
+create or replace function public.request_create(p_kind text, p_item uuid, p_sale uuid, p_new_qty integer, p_new_price numeric, p_note text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_name text; v_sum text; it public.items; s public.sales;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  select coalesce(full_name, username) into v_name from public.profiles where id = auth.uid();
+  if p_kind in ('stok', 'harga') then
+    select * into it from public.items where id = p_item;
+    if not found then raise exception 'Pilih barang dari daftar'; end if;
+  end if;
+  if p_kind = 'stok' then
+    if p_new_qty is null then raise exception 'Isi stok yang seharusnya'; end if;
+    v_sum := 'Stok ' || it.name || coalesce(' ' || nullif(concat_ws(' / ', it.color, it.size), ''), '') || ': ' || it.qty_on_hand || ' menjadi ' || p_new_qty;
+  elsif p_kind = 'harga' then
+    if p_new_price is null then raise exception 'Isi harga baru'; end if;
+    v_sum := 'Harga ' || it.name || coalesce(' ' || nullif(concat_ws(' / ', it.color, it.size), ''), '') || ': Rp ' || it.sell_price::bigint || ' menjadi Rp ' || p_new_price::bigint;
+  elsif p_kind = 'batal' then
+    select * into s from public.sales where id = p_sale;
+    if not found then raise exception 'Pilih penjualan dari daftar'; end if;
+    v_sum := 'Batalkan penjualan ' || s.sale_no || ' (Rp ' || s.total::bigint || ')';
+  elsif p_kind = 'lainnya' then
+    if length(trim(coalesce(p_note, ''))) < 3 then raise exception 'Isi keterangan permintaan'; end if;
+    v_sum := 'Permintaan lain';
+  else raise exception 'Jenis permintaan tidak dikenal'; end if;
+  insert into public.requests (kind, item_id, sale_id, new_qty, new_price, summary, note, created_by, created_name)
+  values (p_kind, case when p_kind in ('stok', 'harga') then p_item end, case when p_kind = 'batal' then p_sale end,
+          case when p_kind = 'stok' then p_new_qty end, case when p_kind = 'harga' then p_new_price end,
+          v_sum, nullif(trim(p_note), ''), auth.uid(), v_name)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.request_create(text, uuid, uuid, integer, numeric, text) from public, anon;
+grant execute on function public.request_create(text, uuid, uuid, integer, numeric, text) to authenticated;
+
+-- Owner: setujui (perubahan langsung dijalankan) atau tolak
+create or replace function public.request_decide(p_id uuid, p_approve boolean, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare r public.requests; it public.items; v_name text; v_delta integer;
+begin
+  if not public.is_owner() then raise exception 'Hanya Owner yang boleh memutuskan'; end if;
+  select * into r from public.requests where id = p_id for update;
+  if not found then raise exception 'Permintaan tidak ditemukan'; end if;
+  if r.status <> 'pending' then raise exception 'Permintaan ini sudah diputuskan'; end if;
+  select coalesce(full_name, username) into v_name from public.profiles where id = auth.uid();
+  if p_approve then
+    if r.kind = 'stok' then
+      select * into it from public.items where id = r.item_id for update;
+      if not found then raise exception 'Barang sudah dihapus'; end if;
+      v_delta := r.new_qty - it.qty_on_hand;
+      if v_delta <> 0 then
+        insert into public.stock_movements (item_id, qty, kind, ref_type, ref_id, note)
+        values (r.item_id, v_delta, 'adjust', 'request', r.id, 'Permintaan ' || coalesce(r.created_name, '') || (case when r.note is null then '' else ': ' || r.note end));
+      end if;
+    elsif r.kind = 'harga' then
+      update public.items set sell_price = r.new_price where id = r.item_id;
+      if not found then raise exception 'Barang sudah dihapus'; end if;
+    elsif r.kind = 'batal' then
+      if r.sale_id is null then raise exception 'Penjualan sudah dihapus'; end if;
+      if (select channel from public.sales where id = r.sale_id) = 'online' then raise exception 'Penjualan online dibatalkan lewat Shopify'; end if;
+      perform public.pos_void_sale(r.sale_id, 'Permintaan ' || coalesce(r.created_name, '') || coalesce(': ' || r.note, ''));
+    end if;
+  end if;
+  update public.requests set status = case when p_approve then 'approved' else 'rejected' end,
+         decided_name = v_name, decided_at = now(), decision_note = nullif(trim(p_note), '') where id = p_id;
+end;
+$$;
+revoke all on function public.request_decide(uuid, boolean, text) from public, anon;
+grant execute on function public.request_decide(uuid, boolean, text) to authenticated;
+drop trigger if exists trg_audit on public.requests;
+create trigger trg_audit after update on public.requests for each row execute function public.audit_row();

@@ -239,7 +239,8 @@ PAGES.kasir = async function () {
       <div id="pay-quick" class="chips"></div>
       <button type="button" class="link" id="pay-split">+ Bagi pembayaran (lebih dari 1 metode)</button>
       <div id="pay-sum" class="pay-sum"></div>
-      <label style="margin-top:12px">Nama pelanggan (opsional) <input name="customer" autocomplete="off"></label>`,
+      <label style="margin-top:12px">Nama pelanggan (opsional) <input name="customer" autocomplete="off" list="cust-list" placeholder="Isi nama pelanggan"></label>
+      <datalist id="cust-list">${(state._customers || []).map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist>`,
       async (f) => {
         const paid = pays.reduce((a, p) => a + p.amount, 0);
         if (paid < t.total) throw new Error("Pembayaran masih kurang");
@@ -287,7 +288,7 @@ PAGES.kasir = async function () {
       $("#pay-lines").innerHTML = pays
         .map((p, i) => `<div class="pay-line">
           <select data-m="${i}">${methods.map((m) => `<option value="${m.id}" ${m.id === p.method_id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
-          <input type="text" inputmode="numeric" data-a="${i}" value="${p.amount || ""}" placeholder="Nominal" autocomplete="off">
+          <input type="text" inputmode="numeric" data-a="${i}" value="${p.amount || ""}" placeholder="Isi nominal" autocomplete="off">
           ${pays.length > 1 ? `<button type="button" class="x" data-prm="${i}">&times;</button>` : ""}
         </div>`)
         .join("");
@@ -361,6 +362,7 @@ PAGES.penjualan = async function () {
       <label>Dari <input type="date" id="s-from" value="${f.from}"></label>
       <label>Sampai <input type="date" id="s-to" value="${f.to}"></label>
       <button class="btn" id="s-today" type="button">Hari ini</button>
+      <span style="flex:1"></span>${pdfBtn()}
     </div>
     <div class="grid g4 mb">
       ${stat("Penjualan bersih", rp(total), `<b>${ok.length}</b> transaksi${voided ? ` · ${voided} dibatalkan` : ""}`, "cash")}
@@ -373,7 +375,7 @@ PAGES.penjualan = async function () {
       rows.map((r) => [
         `<b>${esc(r.sale_no)}</b>`,
         `${fmtDate(r.sale_date)} ${fmtTime(r.sold_at)}`,
-        esc(r.cashier_name || "-"),
+        (r.channel === "online" ? '<span class="badge line">Online</span> ' : "") + esc(r.cashier_name || "-"),
         { h: r.sale_items.reduce((x, i) => x + i.qty, 0), c: "right" },
         { h: `<b>${rp(r.total)}</b>`, c: "right" },
         esc([...new Set(r.sale_payments.map((p) => p.method_name))].join(", ")),
@@ -384,6 +386,10 @@ PAGES.penjualan = async function () {
     ))}`;
 
   const reload = () => { f.from = $("#s-from").value || today(); f.to = $("#s-to").value || f.from; if (f.to < f.from) f.to = f.from; go("penjualan"); };
+  $("#btn-pdf").addEventListener("click", () => printDoc("Riwayat Penjualan", f.from === f.to ? fmtDate(f.from) : `${fmtDate(f.from)} s/d ${fmtDate(f.to)}`,
+    [{ h: "No" }, { h: "Waktu" }, { h: "Kasir" }, { h: "Pelanggan" }, { h: "Pcs", cls: "right" }, { h: "Total", cls: "right" }, { h: "Bayar" }, { h: "Status" }],
+    [...rows.map((r) => [r.sale_no, `${fmtDate(r.sale_date)} ${fmtTime(r.sold_at)}`, r.cashier_name || "-", r.customer || "-", r.sale_items.reduce((x, i) => x + i.qty, 0), rp(r.total), [...new Set(r.sale_payments.map((q) => q.method_name))].join(", "), r.status === "void" ? "Batal" : "Selesai"]),
+      { total: true, cells: ["TOTAL (tanpa yang batal)", "", "", "", pcs, rp(total), "", ""] }]));
   $("#s-from").addEventListener("change", reload);
   $("#s-to").addEventListener("change", reload);
   $("#s-today").addEventListener("click", () => { f.from = f.to = today(); go("penjualan"); });
@@ -398,13 +404,13 @@ async function saleDetail(id) {
     ${sale.status === "void" ? `<div class="note mt">Dibatalkan ${sale.voided_at ? fmtDate(sale.voided_at.slice(0, 10)) : ""}${sale.void_reason ? ": " + esc(sale.void_reason) : ""}</div>` : ""}
     <div class="row mt">
       <button class="btn" type="button" id="sd-print">Cetak ulang</button>
-      ${isOwner() && sale.status === "done" ? '<button class="btn danger" type="button" id="sd-void">Batalkan penjualan</button>' : ""}
+      ${isOwner() && sale.status === "done" && sale.channel !== "online" ? '<button class="btn danger" type="button" id="sd-void">Batalkan penjualan</button>' : ""}
     </div>`, async () => {}, "Tutup");
   $("#sd-print").addEventListener("click", () => printReceipt(receiptHtml(cfg, sale, items, pays)));
   $("#sd-void")?.addEventListener("click", () => {
     closeModal();
     setTimeout(() => openModal(`Batalkan ${sale.sale_no}?`, `<p class="muted small">Stok barang dikembalikan, dan uangnya dicatat sebagai <b>Retur penjualan</b> pada hari ini di rekening yang sama.</p>
-      <label>Alasan <input name="reason" required placeholder="mis. salah input / barang dikembalikan"></label>`, async (fd) => {
+      <label>Alasan <input name="reason" required placeholder="Isi alasan pembatalan"></label>`, async (fd) => {
       unwrap(await sb.rpc("pos_void_sale", { p_sale: id, p_reason: fd.get("reason") }));
       toast("Penjualan dibatalkan");
       go("penjualan");

@@ -414,12 +414,20 @@ const Calc = (() => {
   }
   // status tiap hari dalam sebulan untuk satu karyawan
   // ontime | late | absent | off | pending (hari ini belum absen) | future | before (sebelum akun dibuat)
-  function attendanceDays(user, month, rows, todayStr, st) {
+  // sched (opsional): baris work_schedule {user_id, work_date, off, shift_id} yang menimpa pola mingguan (user.off_days)
+  function scheduleFor(user, d, sched) {
+    const ov = (sched || []).find((s) => s.user_id === user.id && s.work_date === d);
+    if (ov) return ov.off ? { off: true, shift_id: null, src: "tanggal" } : { off: false, shift_id: ov.shift_id, src: "tanggal" };
+    const wd = weekday(d);
+    if ((user.off_days || []).includes(wd)) return { off: true, shift_id: null, src: "pola" };
+    if ((user.full_days || []).includes(wd)) return { off: false, shift_id: "__full__", src: "pola" };
+    return { off: false, shift_id: null, src: "auto" };
+  }
+  function attendanceDays(user, month, rows, todayStr, st, sched) {
     const first = month + "-01", last = monthEndOf(first), out = [];
     const byDate = {};
     rows.filter((r) => r.user_id === user.id).forEach((r) => (byDate[r.work_date] = r));
     const startDate = String(user.created_at || "1970-01-01").slice(0, 10);
-    const offs = user.off_days || [];
     const grace = st && st.late_grace_min != null ? Number(st.late_grace_min) : 0;
     for (let d = first; d <= last; d = addDays(d, 1)) {
       const r = byDate[d];
@@ -427,7 +435,7 @@ const Calc = (() => {
       if (r) status = (Number(r.late_minutes) || 0) > grace ? "late" : "ontime";
       else if (d > todayStr) status = "future";
       else if (d < startDate) status = "before";
-      else if (offs.includes(weekday(d))) status = "off";
+      else if (scheduleFor(user, d, sched).off) status = "off";
       else if (d === todayStr) status = "pending";
       else status = "absent";
       out.push({ date: d, status, row: r || null, late: r ? Number(r.late_minutes) || 0 : 0, fee: r ? lateFee(r.late_minutes, st) : 0 });
@@ -472,7 +480,7 @@ const Calc = (() => {
     addDays, daysBetween, shiftMonthStart, monthEndOf, prevPeriod, actualAmount,
     monthlyDep, accumUpTo, depInPeriod, invAt,
     accountBalance, cashTotal, balancesAt, ledger, entriesFor, apAsOf, loanAsOf,
-    profitLoss, cashFlow, balanceSheet, openingEquity, equityChanges, monthlySeries, cashflowYear, lateFee, attendanceDays, kpiProgress, payrollMonth, weekday,
+    profitLoss, cashFlow, balanceSheet, openingEquity, equityChanges, monthlySeries, cashflowYear, lateFee, attendanceDays, scheduleFor, kpiProgress, payrollMonth, weekday,
   };
 })();
 

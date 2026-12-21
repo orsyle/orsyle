@@ -39,13 +39,14 @@ function attGridHtml(people, daysBy, month) {
 /* ---------- ambil semua data bulan itu & hitung per karyawan ---------- */
 async function loadPay(month, onlyMe) {
   const a = month + "-01", b = monthEnd(a);
-  const [settings, profiles, att, entries, kpis, results] = await Promise.all([
+  const [settings, profiles, att, entries, kpis, results, sched] = await Promise.all([
     sb.from("settings").select("*").eq("id", 1).single(),
     onlyMe ? Promise.resolve({ data: [me], error: null }) : sb.from("profiles").select("*").eq("active", true).order("created_at"),
     fetchAll(() => sb.from("attendance").select("*").gte("work_date", a).lte("work_date", b)).then((d) => ({ data: d, error: null })),
     fetchAll(() => sb.from("payroll_entries").select("*").gte("work_date", a).lte("work_date", b).order("work_date")).then((d) => ({ data: d, error: null })),
     sb.from("kpis").select("*").eq("active", true).order("created_at"),
     sb.from("kpi_results").select("*").eq("month", month),
+    sb.from("work_schedule").select("*").gte("work_date", a).lte("work_date", b),
   ]).then((r) => r.map(unwrap));
   const needSales = kpis.some((k) => k.metric === "sales_total"), needChk = kpis.some((k) => k.metric === "checklist_done");
   const sales = needSales ? await fetchAll(() => sb.from("sales").select("cashier_id, total, status").gte("sale_date", a).lte("sale_date", b)) : [];
@@ -53,7 +54,7 @@ async function loadPay(month, onlyMe) {
   const staff = onlyMe ? profiles : profiles.filter((p) => p.role === "staff" || true);
   const out = {};
   staff.forEach((p) => {
-    const days = Calc.attendanceDays(p, month, att, today(), settings);
+    const days = Calc.attendanceDays(p, month, att, today(), settings, sched);
     const my = (k) => k.user_id === null || k.user_id === p.id;
     const manual = {};
     results.filter((r) => r.user_id === p.id).forEach((r) => (manual[r.kpi_id] = r.value));
@@ -123,6 +124,7 @@ PAGES.gaji = async function () {
         ${stat("Total potongan telat", rp(T.lateTotal), "Dari absensi otomatis", "clock")}
         ${stat("Bonus KPI tercapai", rp(T.kpiReward), "Otomatis masuk gaji", "trend")}
       </div>
+      <div class="row end mb no-print"><button class="btn" id="pay-pdf" type="button">${icon("print", 16)} Unduh PDF</button></div>
       ${card("Rekap gaji " + monthLabel(month), "Ketuk nama untuk mengisi gaji harian · kolom hadir = tepat / telat / tidak masuk", tbl(
         [{ h: "Karyawan" }, { h: "Hadir", cls: "right" }, { h: "Gaji harian", cls: "right" }, { h: "Bonus", cls: "right" }, { h: "KPI", cls: "right" }, { h: "Telat", cls: "right" }, { h: "Potongan lain", cls: "right" }, { h: "Gaji bersih", cls: "right" }], rows))}
       <div class="mt"></div>
@@ -141,7 +143,6 @@ PAGES.gaji = async function () {
       const p = u.person, s = u.sum;
       const dailyBy = {};
       u.entries.filter((e) => e.kind === "daily").forEach((e) => (dailyBy[e.work_date] = e));
-      const offBoxes = DOW.map((n, i) => `<label class="check" style="margin:0"><input type="checkbox" name="off" value="${i}" ${(p.off_days || []).includes(i) ? "checked" : ""}> ${n}</label>`).join("");
       const dayRows = u.days.filter((x) => x.status !== "before" && x.status !== "future").map((x) => {
         const e = dailyBy[x.date];
         return [`${DOW[Calc.weekday(x.date)]}, ${fmtDate(x.date)}`, `<i class="box ${x.status}"></i> ${ST_LABEL[x.status]}`,
@@ -157,8 +158,8 @@ PAGES.gaji = async function () {
           ${stat("Kehadiran", `${s.counts.ontime + s.counts.late} hari`, `Tepat ${s.counts.ontime} · telat ${s.counts.late} · absen ${s.counts.absent}`, "clock")}
         </div>
         ${card("Pengaturan gaji " + esc(p.full_name || p.username), "Gaji pokok per hari dipakai oleh tombol isi otomatis", `<form id="rate-form">
-          <div class="fgrid"><label>Gaji per hari (Rp) <input type="number" name="daily_rate" min="0" step="any" value="${Number(p.daily_rate) || ""}" placeholder="mis. 100000"></label></div>
-          <label>Hari libur mingguan (tidak dihitung tidak masuk)</label><div class="row mb">${offBoxes}</div>
+          <div class="fgrid"><label>Gaji per hari (Rp) <input type="number" name="daily_rate" min="0" step="any" value="${Number(p.daily_rate) || ""}" placeholder="Isi gaji per hari (Rp)"></label></div>
+          <p class="muted small">Libur mingguan dan full shift diatur di menu <b>Jadwal</b>.</p>
           <button class="btn dark" type="submit">Simpan</button></form>`)}
         <div class="mt"></div>
         ${card("Gaji harian · " + monthLabel(month), "Isi nominal tiap hari, tersimpan otomatis saat selesai mengetik dan langsung tampil di dashboard karyawan",
@@ -175,6 +176,9 @@ PAGES.gaji = async function () {
   bindTabs("payTab", () => go("gaji"));
   $("#pay-month").addEventListener("change", (e) => { state.payMonth = e.target.value || month; go("gaji"); });
   $$("[data-user]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); state.payUser = a.dataset.user; state.payTab = "emp"; go("gaji"); }));
+  $("#pay-pdf")?.addEventListener("click", () => printDoc("Rekap Gaji", monthLabel(month),
+    [{ h: "Karyawan" }, { h: "Tepat / Telat / Absen" }, { h: "Gaji harian", cls: "right" }, { h: "Bonus", cls: "right" }, { h: "KPI", cls: "right" }, { h: "Potongan telat", cls: "right" }, { h: "Potongan lain", cls: "right" }, { h: "Gaji bersih", cls: "right" }],
+    d.people.map((p) => { const s = d.by[p.id].sum; return [p.full_name || p.username, `${s.counts.ontime} / ${s.counts.late} / ${s.counts.absent}`, rp(s.daily), rp(s.bonus), rp(s.kpiReward), rp(s.lateTotal), rp(s.manualDed), rp(s.net)]; })));
   const lf = $("#late-form");
   if (lf) lf.addEventListener("submit", (e) => { e.preventDefault(); safe(async () => {
     const f = new FormData(lf);
@@ -187,7 +191,7 @@ PAGES.gaji = async function () {
   $("#pay-user").addEventListener("change", (e) => { state.payUser = e.target.value; go("gaji"); });
   $("#rate-form").addEventListener("submit", (e) => { e.preventDefault(); safe(async () => {
     const f = new FormData(e.target);
-    unwrap(await sb.from("profiles").update({ daily_rate: Number(f.get("daily_rate")) || 0, off_days: f.getAll("off").map(Number) }).eq("id", p.id));
+    unwrap(await sb.from("profiles").update({ daily_rate: Number(f.get("daily_rate")) || 0 }).eq("id", p.id));
     toast("Tersimpan"); go("gaji");
   }); });
   const dailyBy = {};
@@ -212,7 +216,7 @@ PAGES.gaji = async function () {
     <label>Tanggal <input type="date" name="work_date" value="${today().startsWith(month) ? today() : month + "-01"}" required></label>
     <label>Jenis <select name="kind"><option value="bonus">Bonus (menambah gaji)</option><option value="deduction">Potongan (mengurangi gaji)</option></select></label>
     <label>Jumlah (Rp) <input type="number" name="amount" min="1" step="any" required></label>
-    <label>Catatan <input name="note" placeholder="mis. lembur / kasbon"></label>`, async (f) => {
+    <label>Catatan <input name="note" placeholder="Isi keterangan (opsional)"></label>`, async (f) => {
     unwrap(await sb.from("payroll_entries").insert({ user_id: p.id, work_date: f.get("work_date"), kind: f.get("kind"), amount: Number(f.get("amount")), note: f.get("note").trim() || null }));
     toast("Tersimpan"); go("gaji");
   }));
@@ -241,21 +245,23 @@ PAGES.kpi = async function () {
     { h: `${fmtMetric(x.kpi, x.prog.value)} / ${fmtMetric(x.kpi, x.prog.target)}`, c: "right" },
     `<div class="progress sm ${x.prog.achieved ? "done" : ""}"><i style="width:${x.prog.pct}%"></i></div>`,
     x.prog.achieved ? `<span class="badge">Tercapai +${rp(x.prog.reward)}</span>` : '<span class="badge line">Belum</span>',
-    x.kpi.metric === "manual" ? `<input type="number" class="kres" data-k="${x.kpi.id}" data-u="${p.id}" min="0" step="any" value="${x.prog.value || ""}" placeholder="hasil">` : ""])));
+    x.kpi.metric === "manual" ? `<input type="number" class="kres" data-k="${x.kpi.id}" data-u="${p.id}" min="0" step="any" value="${x.prog.value || ""}" placeholder="Isi hasil">` : ""])));
   $("#main").innerHTML = `
     ${card("Tambah KPI", "Saat target tercapai, bonus otomatis menambah gaji karyawan di bulan itu", `<form id="kpi-form"><div class="fgrid">
-        <label>Nama KPI <input name="name" required placeholder="mis. Hadir tepat waktu"></label>
+        <label>Nama KPI <input name="name" required placeholder="Isi nama KPI"></label>
         <label>Ukuran <select name="metric">${Object.entries(METRICS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select></label>
-        <label>Target (angka) <input type="number" name="target" min="1" step="any" required placeholder="mis. 24 hari / 5000000"></label>
+        <label>Target (angka) <input type="number" name="target" min="1" step="any" required placeholder="Isi angka target"></label>
         <label>Bonus jika tercapai (Rp) <input type="number" name="reward" min="0" step="any" required></label>
         <label>Berlaku untuk <select name="user_id"><option value="">Semua karyawan</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.username)}</option>`).join("")}</select></label>
       </div><button class="btn dark" type="submit">+ Tambah KPI</button></form>`)}
+    <div class="mt"></div>${card("Target penjualan " + monthLabel(month), "Target bulanan toko dan per karyawan. Progres tampil di Dashboard", await targetEditor(month, people))}
     <div class="mt"></div>${card("Daftar KPI", "", list)}
     <div class="mt"></div>
     ${card("Capaian " + monthLabel(month), "Hasil dihitung otomatis dari absensi, kasir, dan checklist. KPI manual diisi di kolom hasil", `<div class="row end mb no-print"><label style="margin:0">Bulan <input type="month" id="kpi-month" value="${month}"></label></div>` +
       tbl([{ h: "Karyawan" }, { h: "KPI" }, { h: "Capaian", cls: "right" }, { h: "" }, { h: "Status" }, { h: "Hasil manual" }], progRows, { empty: "Belum ada capaian." }))}`;
 
   $("#kpi-month").addEventListener("change", (e) => { state.kpiMonth = e.target.value || month; go("kpi"); });
+  $("#tg-form").addEventListener("submit", (e) => { e.preventDefault(); safe(async () => { await saveTargets(e.target, month, people); toast("Target disimpan"); go("kpi"); }); });
   $("#kpi-form").addEventListener("submit", (e) => { e.preventDefault(); safe(async () => {
     const f = new FormData(e.target);
     unwrap(await sb.from("kpis").insert({ name: f.get("name").trim(), metric: f.get("metric"), target: Number(f.get("target")), reward: Number(f.get("reward")), user_id: f.get("user_id") || null }));

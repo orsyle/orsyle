@@ -158,7 +158,7 @@ async function stockCard(it) {
       { empty: "Belum ada pergerakan stok." })}</div>
     ${isOwner() ? `<hr class="sep"><h4>Koreksi manual</h4>
       <div class="fgrid"><label>Tambah / kurang (mis. -2 atau 5) <input name="adj" type="text" inputmode="numeric" placeholder="0"></label>
-      <label>Alasan <input name="note" placeholder="mis. barang rusak"></label></div>` : ""}`,
+      <label>Alasan <input name="note" placeholder="Isi alasan penyesuaian"></label></div>` : ""}`,
     async (f) => {
       if (!isOwner()) return;
       const n = parseInt(String(f.get("adj") || "").replace(/[^0-9-]/g, ""), 10);
@@ -189,12 +189,12 @@ async function itemForm(it, cost) {
   openModal(isNew ? "Tambah barang" : "Ubah barang", `
     <datalist id="dl-brand">${brands.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
     <div class="fgrid">
-      <label class="full">Nama barang <input name="name" required value="${esc(it.name)}" placeholder="mis. Kemeja Linen Lengan Panjang"></label>
+      <label class="full">Nama barang <input name="name" required value="${esc(it.name)}" placeholder="Isi nama barang"></label>
       <label>Brand <input name="brand" list="dl-brand" value="${esc(it.brand || "")}"></label>
-      <label>Kategori <input name="category" value="${esc(it.category || "")}" placeholder="mis. Atasan"></label>
+      <label>Kategori <input name="category" value="${esc(it.category || "")}" placeholder="Isi kategori"></label>
       <label>Warna <input name="color" value="${esc(it.color || "")}"></label>
       ${isNew
-        ? '<label>Ukuran (pisahkan koma) <input name="sizes" placeholder="S, M, L, XL"></label>'
+        ? '<label>Ukuran (pisahkan koma) <input name="sizes" placeholder="Isi size, pisahkan dengan koma"></label>'
         : `<label>Ukuran <input name="size" value="${esc(it.size || "")}"></label>`}
       <label>Harga jual (Rp) <input name="sell_price" type="text" inputmode="numeric" value="${it.sell_price ? Math.round(it.sell_price) : ""}"></label>
       <label>Harga modal (Rp) <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>
@@ -286,9 +286,9 @@ PAGES.opname = async function () {
     <div class="note">Stock opname = menghitung stok fisik lalu membandingkannya dengan stok sistem per barang. Hasil final menyesuaikan stok sistem otomatis, dan selisihnya terlihat di laporan. <b>Sebaiknya hitung saat toko tutup</b> atau tidak ada transaksi.</div>
     ${card("Mulai opname baru", "Boleh per brand atau kategori agar lebih cepat", `
       <form id="op-new" class="fgrid">
-        <label>Nama sesi <input name="name" placeholder="mis. Opname Brand Alpha Desember"></label>
+        <label>Nama sesi <input name="name" placeholder="Isi nama opname"></label>
         <label>Brand (opsional) <select name="brand"><option value="">Semua brand</option>${brands.map((b) => `<option>${esc(b)}</option>`).join("")}</select></label>
-        <label>Kategori (opsional) <input name="category" placeholder="mis. Atasan"></label>
+        <label>Kategori (opsional) <input name="category" placeholder="Isi kategori"></label>
         <div class="row end"><button class="btn dark" type="submit">Mulai opname</button></div>
       </form>`)}
     ${card("Riwayat opname", "", tbl(

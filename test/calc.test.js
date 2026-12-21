@@ -255,6 +255,16 @@ for (let n = 0; n < RUNS; n++) {
   eq(g("2026-12-10").status, "absent", "absen orang lain tidak dihitung");
   eq(g("2026-12-12").status, "pending", "hari ini belum absen");
   eq(g("2026-12-13").status, "future", "masa depan");
+  // jadwal: timpa libur mingguan, libur tanggal tertentu, pola full shift
+  const sched = [{ user_id: "u", work_date: "2026-12-06", off: false, shift_id: "S1" }, { user_id: "u", work_date: "2026-12-11", off: true, shift_id: null }];
+  const d2 = Calc.attendanceDays({ ...user, full_days: [3] }, "2026-12", rows, "2026-12-12", st, sched);
+  const g2 = (d) => d2.find((x) => x.date === d);
+  eq(g2("2026-12-06").status, "absent", "Minggu dijadwalkan masuk -> dihitung tidak masuk bila tidak absen");
+  eq(g2("2026-12-11").status, "off", "libur khusus tanggal");
+  eq(g2("2026-12-13").status, "future", "masa depan tetap future");
+  eq(Calc.scheduleFor({ ...user, full_days: [3] }, "2026-12-09", []).shift_id, "__full__", "Rabu = full shift (pola)");
+  eq(Calc.scheduleFor({ ...user, full_days: [3] }, "2026-12-09", [{ user_id: "u", work_date: "2026-12-09", off: true }]).off, true, "tanggal menimpa pola");
+  eq(Calc.scheduleFor(user, "2026-12-07", []).src, "auto", "tanpa jadwal = deteksi otomatis");
   const prog = Calc.kpiProgress({ id: "k1", metric: "ontime_days", target: 2, reward: 100000 }, { att: rows.filter((r) => r.user_id === "u") }, st);
   eq(prog.value, 1, "hari tepat waktu"); eq(prog.achieved, false, "belum tercapai");
   const p2 = Calc.kpiProgress({ id: "k2", metric: "sales_total", target: 1000, reward: 50000 }, { sales: [{ total: 700, status: "done" }, { total: 400, status: "done" }, { total: 999, status: "void" }] }, st);

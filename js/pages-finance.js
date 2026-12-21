@@ -7,7 +7,7 @@ const COA_TYPE_LABEL = {
   revenue: "Pendapatan", cogs: "Harga pokok", expense: "Beban operasional",
   other_income: "Pendapatan lain", other_expense: "Beban lain",
 };
-const coaLabel = (c) => (c.code === "2-1100" ? `${c.code} · Bayar utang usaha lama (saldo awal)` : `${c.code} · ${c.name}`);
+const coaLabel = (c) => (c.code === "2-1100" ? "Bayar utang usaha lama (saldo awal)" : c.name);
 const accLabel = (a) => `${a.name} (${a.kind === "cash" ? "Kas" : "Bank"})`;
 
 // Operasional = pendapatan usaha, HPP, beban operasional (+ bayar utang usaha lama). Selain itu = non-operasional
@@ -85,7 +85,7 @@ PAGES.kas = async function () {
             <label>Akun (COA) <select name="coa_code" id="trx-coa" required></select></label>
             <label>Rekening <select name="account_id" required>${activeAccs.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
             <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" required></label>
-            <label>Keterangan <input name="description" placeholder="Opsional, mis. bayar listrik Desember"></label>
+            <label>Keterangan <input name="description" placeholder="Isi keterangan (opsional)"></label>
             <label class="full">Bukti transaksi (foto / PDF, maks 10 MB, opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
           </div><button class="btn dark" type="submit" id="trx-save">Simpan</button></form>`)}
       <div class="grid g4 mb">
@@ -97,9 +97,9 @@ PAGES.kas = async function () {
       ${card("Riwayat transaksi", "", `<div class="row mb">${seg([["all", "Semua"], ["ops", "Operasional"], ["non", "Non-operasional"]], grpF, "data-grp")}</div>` + tbl(
         [{ h: "Tanggal" }, { h: "Kelompok" }, { h: "Akun", cls: "wrap" }, { h: "Rekening" }, { h: "Keterangan", cls: "wrap" }, { h: "Masuk", cls: "right" }, { h: "Keluar", cls: "right" }, { h: "Bukti" }, { h: "" }],
         rows.map((t) => {
-          const pos = t.source === "pos", n = proofN[t.id] || 0;
+          const pos = t.source !== "manual", n = proofN[t.id] || 0;
           return [fmtDate(t.trx_date),
-            pos ? '<span class="badge line">POS</span>' : isOpsCode(data.coa, t.coa_code) ? '<span class="kind k-restock">Operasional</span>' : '<span class="kind k-repl">Non-op</span>',
+            pos ? `<span class="badge line">${t.source === "shopify" ? "Shopify" : "POS"}</span>` : isOpsCode(data.coa, t.coa_code) ? '<span class="kind k-restock">Operasional</span>' : '<span class="kind k-repl">Non-op</span>',
             esc(coaName(t.coa_code)), esc(accName(t.account_id)), esc(t.description),
             t.direction === "in" ? rp(t.amount) : "-", t.direction === "out" ? rp(t.amount) : "-",
             pos ? '<span class="muted small">-</span>' : `<button class="btn small" data-proof="${t.id}" type="button">${n ? `Bukti (${n})` : "+ Bukti"}</button>`,
@@ -115,7 +115,7 @@ PAGES.kas = async function () {
           <label>Dari rekening <select name="from_account" required>${activeAccs.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
           <label>Ke rekening <select name="to_account" required>${activeAccs.map((a, i) => `<option value="${a.id}" ${i === 1 ? "selected" : ""}>${esc(accLabel(a))}</option>`).join("")}</select></label>
           <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" required></label>
-          <label class="full">Catatan <input name="note" placeholder="Opsional"></label>
+          <label class="full">Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
         </div><button class="btn dark" type="submit">Simpan transfer</button></form>`)}
       ${card("Riwayat transfer", "", tbl(
         [{ h: "Tanggal" }, { h: "Dari" }, { h: "Ke" }, { h: "Jumlah", cls: "right" }, { h: "Catatan", cls: "wrap" }, { h: "" }],
@@ -442,7 +442,7 @@ function reportInv(data) {
       <label>Akhir periode (tanggal terakhir bulan) <input type="date" name="period_end" value="${monthEnd(today())}" required></label>
       <label>Nilai persediaan (Rp) <input type="number" inputmode="decimal" name="value" id="snap-val" min="0" step="any" required></label>
       <div class="full"><button type="button" class="btn" id="btn-sysinv">Isi dari stok sistem</button> <span class="muted small" id="sysinv-note"></span></div>
-      <label class="full">Catatan <input name="note" placeholder="Opsional"></label>
+      <label class="full">Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
     </div><button class="btn dark" type="submit">Simpan</button> <span class="muted small">Jika tanggal sudah ada, nilainya diperbarui.</span></form>
     ${tbl([{ h: "Akhir periode" }, { h: "Nilai persediaan", cls: "right" }, { h: "Catatan", cls: "wrap" }, { h: "" }],
       snaps.map((s) => [fmtDate(s.period_end), rp(s.value), esc(s.note), `<button class="btn small danger" data-delsnap="${s.id}">Hapus</button>`]), { empty: "Belum ada data." })}`;
@@ -495,14 +495,14 @@ PAGES.aset = async function () {
 
   const form = `<div class="note">Aset yang dibeli <b>pada/setelah tanggal mulai pembukuan</b> (${fmtDate(settings.book_start_date)}) dibayar dari rekening yang dipilih dan otomatis masuk Arus Kas (investasi). Aset lama (dibeli sebelum tanggal itu) cukup diisi tanggal beli aslinya; nilainya sudah termasuk di modal awal.</div>
     <form id="asset-form"><div class="fgrid">
-      <label>Nama aset <input name="name" required placeholder="mis. AC 2 PK"></label>
+      <label>Nama aset <input name="name" required placeholder="Isi nama aset"></label>
       <label>Kelompok aset <select name="coa_code" id="asset-cls">${classes.map((c) => `<option value="${c.code}">${esc(c.name)}</option>`).join("")}</select></label>
       <label>Tanggal beli <input type="date" name="purchase_date" id="asset-date" value="${t}" required></label>
       <label>Harga perolehan (Rp) <input type="number" inputmode="decimal" name="cost" min="1" step="any" required></label>
       <label>Nilai sisa / residu (Rp) <input type="number" inputmode="decimal" name="salvage_value" min="0" step="any" value="0"></label>
       <label>Umur manfaat (bulan) <input type="number" inputmode="numeric" name="life_months" id="asset-life" min="1" step="1" value="${ASSET_LIFE[classes[0]?.code] || 48}" required></label>
       <label id="asset-acc-wrap">Dibayar dari rekening <select name="account_id">${accounts.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
-      <label class="full">Catatan <input name="note" placeholder="Opsional"></label>
+      <label class="full">Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
     </div><button class="btn dark" type="submit">Simpan aset</button></form>`;
 
   $("#main").innerHTML = `
@@ -572,7 +572,7 @@ PAGES.pengaturan = async function () {
   } else if (tab === "acc") {
     body = card("Tambah rekening", "Kas dan bank dipisah. Bisa lebih dari satu bank",
       `<form id="acc-form"><div class="fgrid">
-        <label>Nama rekening <input name="name" required placeholder="mis. Bank BCA / Kas Kecil"></label>
+        <label>Nama rekening <input name="name" required placeholder="Isi nama rekening"></label>
         <label>Jenis <select name="kind"><option value="cash">Kas (tunai)</option><option value="bank">Bank</option></select></label>
         <label>Saldo awal (Rp) <input type="number" inputmode="decimal" name="opening_balance" step="any" value="0" required></label>
       </div><button class="btn dark" type="submit">+ Tambah rekening</button></form>`) +
@@ -607,7 +607,7 @@ PAGES.pengaturan = async function () {
         pms.map((m) => [esc(m.name), esc(accN(m.account_id)), m.is_cash ? "Ya" : "-", `<span class="badge ${m.active ? "dark" : "dash"}">${m.active ? "Aktif" : "Nonaktif"}</span>`,
           `<div class="row"><button class="btn small" data-editpm="${m.id}" type="button">Ubah</button><button class="btn small" data-togglepm="${m.id}" type="button">${m.active ? "Nonaktifkan" : "Aktifkan"}</button></div>`])) +
       `<form id="pm-form" class="mt"><div class="fgrid">
-        <label>Nama metode <input name="name" required placeholder="mis. GoPay / Transfer BCA"></label>
+        <label>Nama metode <input name="name" required placeholder="Isi nama metode bayar"></label>
         <label>Masuk ke rekening <select name="account_id" required>${act.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
         <label class="check"><input type="checkbox" name="is_cash"> Pembayaran tunai</label>
       </div><button class="btn dark" type="submit">+ Tambah metode</button></form>`);
@@ -617,22 +617,22 @@ PAGES.pengaturan = async function () {
     coa.forEach((c) => (grouped[c.type] = grouped[c.type] || []).push(c));
     const expGroups = [...new Set(coa.filter((c) => c.type === "expense").map((c) => c.grp))];
     const dirText = (d) => (d === "in" ? "Uang masuk" : d === "out" ? "Uang keluar" : d === "both" ? "Masuk / keluar" : '<span class="muted">Otomatis</span>');
-    body = card("Tambah akun baru", "Tambahkan akun pendapatan, beban, atau non-operasional yang belum ada. Akun bawaan sistem tidak bisa dihapus",
+    body = card("Tambah akun baru", "Tambahkan akun pendapatan atau beban yang belum ada. Semua akun, termasuk bawaan, bisa diubah namanya",
       `<form id="coa-form"><div class="fgrid">
         <label>Jenis akun <select name="type" id="coa-type">
           <option value="expense">Beban operasional (6-xxxx)</option><option value="revenue">Pendapatan usaha (4-xxxx)</option>
           <option value="other_income">Pendapatan non-operasional (7-1xxx)</option><option value="other_expense">Beban non-operasional (7-2xxx)</option></select></label>
-        <label id="coa-grp-wrap">Kelompok beban <input name="grp" id="coa-grp" list="dl-grp" placeholder="pilih atau ketik kelompok baru"></label>
+        <label id="coa-grp-wrap">Kelompok beban <input name="grp" id="coa-grp" list="dl-grp" placeholder="Pilih atau isi nama kelompok baru"></label>
         <datalist id="dl-grp">${expGroups.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
-        <label>Kode akun <input name="code" id="coa-code" required pattern="[0-9]-[0-9]{4}" placeholder="mis. 6-3800" title="Format: 6-3800"></label>
+        <input type="hidden" name="code" id="coa-code">
         <label>Nama akun <input name="name" required></label>
         <label>Dipakai untuk <select name="input_dir" id="coa-dir"><option value="out">Uang keluar</option><option value="in">Uang masuk</option><option value="both">Masuk / keluar</option></select></label>
       </div><button class="btn dark" type="submit">+ Tambah akun</button></form>`) +
       Object.entries(grouped).map(([type, list]) => card(COA_TYPE_LABEL[type], "",
-        tbl([{ h: "Kode" }, { h: "Nama akun", cls: "wrap" }, { h: "Kelompok laporan", cls: "wrap" }, { h: "Dipakai untuk" }, { h: "Status" }, { h: "" }],
-          list.map((c) => [c.code, esc(c.name), esc(c.grp), dirText(c.input_dir),
-            `<span class="badge ${c.active ? "dark" : "dash"}">${c.active ? "Aktif" : "Nonaktif"}</span>${c.system ? ' <span class="badge">Sistem</span>' : ""}`,
-            c.system ? "" : `<div class="row"><button class="btn small" data-editcoa="${c.code}" type="button">Ubah</button><button class="btn small" data-togglecoa="${c.code}" type="button">${c.active ? "Nonaktifkan" : "Aktifkan"}</button><button class="btn small danger" data-delcoa="${c.code}" type="button">Hapus</button></div>`])))).join("");
+        tbl([{ h: "Nama akun", cls: "wrap" }, { h: "Kelompok laporan", cls: "wrap" }, { h: "Dipakai untuk" }, { h: "Status" }, { h: "" }],
+          list.map((c) => [esc(c.name), esc(c.grp), dirText(c.input_dir),
+            `<span class="badge ${c.active ? "dark" : "dash"}">${c.active ? "Aktif" : "Nonaktif"}</span>`,
+            `<div class="row"><button class="btn small" data-editcoa="${c.code}" type="button">Ubah</button><button class="btn small" data-togglecoa="${c.code}" type="button">${c.active ? "Nonaktifkan" : "Aktifkan"}</button>${c.system ? "" : `<button class="btn small danger" data-delcoa="${c.code}" type="button">Hapus</button>`}</div>`])))).join("");
     state._expGroups = expGroups;
   }
 
@@ -761,9 +761,7 @@ PAGES.pengaturan = async function () {
       e.preventDefault();
       safe(async () => {
         const f = new FormData(cf), type = f.get("type"), code = f.get("code").trim();
-        const prefix = { revenue: "4-", expense: "6-", other_income: "7-1", other_expense: "7-2" }[type];
-        if (!code.startsWith(prefix)) throw new Error(`Kode untuk jenis ini harus diawali ${prefix}`);
-        if (coa.some((c) => c.code === code)) throw new Error("Kode akun sudah dipakai");
+        if (!code || coa.some((c) => c.code === code)) throw new Error("Kode otomatis bentrok, coba pilih kelompok lain");
         const grp = type === "expense" ? (f.get("grp").trim() || "Beban Umum & Administrasi") : { revenue: "Pendapatan Usaha", other_income: "Pendapatan Lain-lain", other_expense: "Beban Lain-lain" }[type];
         unwrap(await sb.from("coa").insert({ code, name: f.get("name").trim(), type, grp, input_dir: f.get("input_dir"), cf: "operating", system: false }));
         toast("Akun ditambahkan");
@@ -777,11 +775,12 @@ PAGES.pengaturan = async function () {
     })));
     $$("[data-editcoa]").forEach((b) => b.addEventListener("click", () => {
       const c = coa.find((x) => x.code === b.dataset.editcoa);
-      openModal(`Ubah akun ${c.code}`, `<label>Nama akun <input name="name" required value="${esc(c.name)}"></label>
-        ${c.type === "expense" ? `<label>Kelompok beban <input name="grp" list="dl-grp" value="${esc(c.grp)}"></label>` : ""}
-        <label>Dipakai untuk <select name="input_dir">${[["out", "Uang keluar"], ["in", "Uang masuk"], ["both", "Masuk / keluar"]].map(([v, l]) => `<option value="${v}" ${c.input_dir === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`, async (f) => {
-        const upd = { name: f.get("name").trim(), input_dir: f.get("input_dir") };
-        if (c.type === "expense") upd.grp = (f.get("grp") || "").trim() || c.grp;
+      openModal("Ubah akun", `<label>Nama akun <input name="name" required value="${esc(c.name)}"></label>
+        ${["expense", "revenue", "other_income", "other_expense"].includes(c.type) ? `<label>Kelompok laporan <input name="grp" list="dl-grp" value="${esc(c.grp)}"></label>` : ""}
+        ${c.input_dir ? `<label>Dipakai untuk <select name="input_dir">${[["out", "Uang keluar"], ["in", "Uang masuk"], ["both", "Masuk / keluar"]].map(([v, l]) => `<option value="${v}" ${c.input_dir === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}`, async (f) => {
+        const upd = { name: f.get("name").trim() };
+        if (c.input_dir) upd.input_dir = f.get("input_dir");
+        if (["expense", "revenue", "other_income", "other_expense"].includes(c.type)) upd.grp = (f.get("grp") || "").trim() || c.grp;
         unwrap(await sb.from("coa").update(upd).eq("code", c.code));
         toast("Akun diperbarui");
         go("pengaturan");
@@ -795,8 +794,8 @@ PAGES.pengaturan = async function () {
         sb.from("assets").select("id", { count: "exact", head: true }).eq("coa_code", c.code),
       ]);
       const used = (t.count || 0) + (a.count || 0);
-      if (used > 0) throw new Error(`Akun ${c.code} sudah dipakai di ${used} transaksi/aset, jadi tidak bisa dihapus. Nonaktifkan saja agar tidak muncul lagi di pilihan.`);
-      if (!confirm(`Hapus akun ${c.code} · ${c.name}?`)) return;
+      if (used > 0) throw new Error(`Akun ini sudah dipakai di ${used} transaksi/aset, jadi tidak bisa dihapus. Nonaktifkan saja agar tidak muncul lagi di pilihan.`);
+      if (!confirm(`Hapus akun ${c.name}?`)) return;
       unwrap(await sb.from("coa").delete().eq("code", c.code));
       toast("Akun dihapus");
       go("pengaturan");

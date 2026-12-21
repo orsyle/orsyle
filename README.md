@@ -1,4 +1,4 @@
-# Orsyle System v3.2 (POS + Stok + Keuangan + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.5 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -26,7 +26,7 @@ Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, a
 
 - **Kasir (POS)**: cari barang → ketuk masuk keranjang → Bayar (bisa campur tunai + QRIS, diskon Rp/%, kembalian otomatis) → cetak struk. Setiap penjualan otomatis masuk stok dan, per hari, ke Kas/Bank dan Laporan.
 - **Riwayat Penjualan**: lihat/cetak ulang; Owner dapat membatalkan (stok kembali, dicatat sebagai Retur).
-- **Barang Datang**: jenis **New** (hijau), **Restock** (biru), **Replacement** (kuning). Isi rincian, lalu **Masukkan ke stok**.
+- **Form Receiving** (dulu Barang Datang): tabel seperti file FORM_RECEIVING.xlsx. Kolom: No, Tanggal, Brand, Nama/Kode Produk, Kategori, Size, Jenis (New / Restock / Replacement), Qty Surat Jalan, Qty Diterima, Selisih (otomatis), Keterangan, Defect, PIC, Invoice, Status Input Sistem (Pending / Done). Klik **+ Catat kedatangan**: isi data, baris produk per size (tombol Duplikat untuk size lain), dan unggah **foto invoice brand + bukti transaksi di halaman yang sama** (opsional). Barang yang masuk stok = Qty Diterima dikurangi Defect. Tekan **Masukkan ke stok** setelah rincian benar (status menjadi Done). Menu Bukti Transaksi terpisah sudah dihapus; bukti kas masuk/keluar tetap diunggah dari Kas & Bank.
 - **Stock Opname**: Mulai opname → cari dan isi jumlah fisik → selisih fisik vs sistem tampil per barang → Owner **Finalisasi** (stok disesuaikan).
 - **Report Daily** (menu Toko): closing kasir per Shift 1 / Shift 2 sesuai file Excel Anda: PIC, Penjualan, Qris, Debit, Pengeluaran → Total Cash; Uang Lebih/Kurang → Cash Seharusnya; Cash Saat Ini → Selisih. Tombol **Isi dari POS** mengisi penjualan/Qris/Debit otomatis (sebelum jam mulai Shift 2 = Shift 1). Ada **Cetak / PDF**, tab **Rekap Bulan**, dan tab **Dashboard** (Owner): perbandingan per bulan dan penjualan per PIC. Laporan ini hanya untuk closing, tidak menambah pendapatan lagi ke laporan keuangan.
 - **Cashflow** (Owner): tab Ringkasan (saldo akhir tiap rekening per bulan, total masuk/keluar, arus bersih, chart perbandingan per bulan), tab Per Kategori (net per kategori per bulan), dan tab Buku Rekening (per rekening & bulan, saldo berjalan, catat cepat). Transfer antar rekening tidak dihitung masuk/keluar. Buat rekening Cash, Bank Kecil, Bank Besar di Pengaturan → Rekening agar sama dengan file Excel Anda.
@@ -34,7 +34,10 @@ Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, a
 - **Kas & Bank**: pemasukan/pengeluaran **Operasional** atau **Non-Operasional**, bukti boleh diunggah. Baris POS otomatis dan tidak bisa diubah manual.
 - **Laporan**: Laba Rugi (operasional dipisah non-operasional), Neraca, Arus Kas, Penyusutan. Persediaan akhir: tombol **"Isi dari stok sistem"**.
 
-## C2. Fitur baru v3.2
+## C2. Fitur baru v3.3 dan v3.2
+
+- **Jadwal** (Owner, menu Jadwal): pola mingguan per karyawan, yaitu 1 hari libur dan 1 hari **full shift (Pagi–Malam, 09:00–21:00)**, plus pengaturan per tanggal (Libur / Pagi / Siang / Full) dengan mengetuk kotak. Jadwal menimpa pola. Absensi otomatis memakai shift sesuai jadwal; hari libur tidak dihitung "tidak masuk" dan tidak ada potongan; jika karyawan tetap absen di hari libur, sistem menanyakan dulu. Karyawan melihat jadwalnya di menu Absensi (14 hari ke depan). Shift Full dibuat otomatis oleh `schema.sql` dan tidak dipilih otomatis saat absen biasa.
+- **Font dan placeholder**: font Inter (dimuat dari Google Fonts) dengan angka rata; kolom isian kini berisi petunjuk "Isi nama...", bukan contoh nama.
 
 - **Absensi bulanan berwarna**: kotak per tanggal. Hijau = tepat waktu, kuning = telat, merah = tidak masuk, abu-abu = libur. Ada di menu Absensi (Owner semua karyawan, karyawan dirinya sendiri) dan menu Gaji.
 - **Potongan telat**: setiap menit telat dipotong Rp 1.000, maksimal 50 menit (Rp 50.000 per hari). Angkanya bisa diubah Owner di menu **Gaji → Aturan potongan telat** (per menit, maksimal menit, toleransi). Dihitung otomatis dari jam absen.
@@ -44,6 +47,34 @@ Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, a
 - **Laporan keuangan** tampilan lebih bersih (garis sedikit, total bergaris halus, laba bersih sebagai baris gelap), tetap bisa Cetak / PDF.
 - **Bukti transaksi opsional** di Kas & Bank dan Cashflow (boleh dikosongkan).
 - **Foto ke Google Drive (opsional)**, **Shopify (opsional)**: lihat bagian G dan H.
+
+## C3. Fitur baru v3.4 (semua sederhana; yang tidak terpakai boleh dibuang)
+Setelah update, jalankan lagi `supabase/schema.sql` di SQL Editor (aman diulang), lalu upload ulang semua file ke GitHub.
+
+- **Saran Restock** (Toko): daftar barang yang perlu dipesan lagi, bisa difilter per brand.
+- **Retur Brand** (Toko): catat barang yang dikembalikan ke brand beserta statusnya.
+- **Pelanggan** (Toko): daftar pelanggan dan total belanjanya; nama muncul sebagai saran di Kasir.
+- **Analisa Produk** (Owner): terlaris, per kategori/brand, dan barang tidak laku.
+- **Hutang Brand** (Owner): sisa tagihan per brand + jatuh tempo (isi di Form Receiving atau langsung di halaman ini). Pengingat muncul di Dashboard.
+- **Target penjualan**: diisi di halaman KPI, progresnya tampil di Dashboard.
+- **Pembukuan penjualan online** (halaman Shopify): satu klik memasukkan penjualan Shopify ke Kas per tanggal. Jika pesanan dibatalkan setelah dibukukan, koreksi manual.
+- **Log Aktivitas** (Owner): siapa mengubah apa dan kapan.
+- **Cadangan** (Owner): unduh data penting sebagai PDF dan cadangan semua data (file .json).
+- **Data dikirim sebagai PDF, bukan Excel**: tombol "PDF" di tiap halaman membuka jendela cetak; pilih tujuan **Simpan sebagai PDF** (kertas A4, landscape).
+
+## C4. Perubahan v3.5
+Setelah update: jalankan lagi `supabase/schema.sql` (aman diulang), upload ulang semua file ke GitHub.
+
+- **Daftar Akun (COA)**: semua akun bisa diubah namanya (termasuk bawaan). Kode akun tidak ditampilkan lagi; kode dibuat otomatis di belakang layar. Akun bawaan tidak bisa dihapus (laporan bergantung padanya), tapi bisa dinonaktifkan.
+- **Kasir dan Shopify satu sistem, tanpa input dua kali**:
+  - Penjualan kasir mengurangi stok, lalu stok baru dikirim ke Shopify otomatis (dicek tiap 1 menit selama ada yang membuka aplikasi, dan langsung setelah checkout).
+  - Pesanan website otomatis menjadi penjualan (berlabel **Online**) di Riwayat Penjualan, mengurangi stok, dan masuk ke Kas & Bank sebagai Penjualan Online. Tombol "Bukukan" sudah tidak ada.
+  - Pesanan dibatalkan atau di-refund otomatis dikoreksi (stok kembali, uang dicatat sebagai retur).
+  - Pilih sekali di halaman Shopify: **rekening tempat uang website masuk**. Pesanan yang masuk sebelum rekening dipilih ikut dibukukan saat disimpan.
+  - Penjualan online tidak ikut Report Daily toko (hanya shift toko). Penjualan online tidak bisa dibatalkan dari Kasir; batalkan di Shopify.
+  - Catatan: pengiriman stok ke Shopify berjalan dari browser yang sedang terbuka. Jika tidak ada yang membuka aplikasi, stok baru terkirim saat aplikasi dibuka lagi.
+- **Permintaan** (semua orang): karyawan mengajukan *koreksi stok*, *ubah harga jual*, *batalkan penjualan*, atau *lainnya*. Owner melihat daftar menunggu (juga muncul di Dashboard) lalu **Setujui** (perubahan langsung dijalankan dan tercatat di Log Aktivitas) atau **Tolak** (dengan alasan). Karyawan bisa membatalkan permintaannya selama belum diputuskan.
+- Fitur **Tutup Buku** dibuang.
 
 ## D. Masalah umum
 
@@ -99,3 +130,5 @@ Aturan: jangan ubah stok langsung di Shopify (akan ditimpa). Hanya stok yang ter
 
 Diuji otomatis: seluruh perhitungan (`node test/calc.test.js`), skema + fungsi SQL pada Postgres lokal (akun owner, gaji, pesanan/refund/pembatalan Shopify, antrean), semua halaman Owner & Karyawan di layar desktop/tablet/HP dengan Supabase tiruan, login keypad, dan Edge Function dengan Supabase & Shopify tiruan (`node test/shopify_fn.test.js`).
 **Belum bisa diuji di sini (perlu dicoba Anda)**: pembuatan akun Owner/Karyawan pada Supabase asli (ada fallback di atas), Google Apps Script, dan koneksi Shopify asli. Coba dengan satu pesanan uji sebelum dipakai sungguhan.
+Fitur v3.4 (log aktivitas, pembukuan Shopify, stok dengan defect) diuji pada Postgres lokal, dan semua halaman baru serta tombol PDF diuji di browser dengan Supabase tiruan. **Belum diuji**: penyimpanan PDF sungguhan dari jendela cetak browser (di tes, perintah cetak hanya dipantau).
+Fitur v3.5 (pesanan Shopify menjadi penjualan dan kas, pembatalan/refund otomatis, permintaan dan persetujuan) diuji pada Postgres lokal dan di browser dengan Supabase tiruan. **Belum diuji**: pesanan Shopify asli yang masuk lewat webhook.

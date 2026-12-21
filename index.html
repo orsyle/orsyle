@@ -7,6 +7,9 @@
   <title>Orsyle System</title>
   <link rel="icon" type="image/png" href="img/favicon.png">
   <link rel="apple-touch-icon" href="img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -25,7 +28,7 @@
           <div id="step-user" class="step">
             <h2 class="auth-h">Masuk</h2>
             <p class="auth-sub">Ketik username Anda, lalu lanjut ke PIN.</p>
-            <input type="text" id="login-user" class="big" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="username" aria-label="Username">
+            <input type="text" id="login-user" class="big" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Isi username" aria-label="Username">
             <button type="submit" class="btn dark big" id="btn-next">Lanjut</button>
             <button type="button" id="btn-toggle-owner" class="auth-link hidden">Belum ada akun? Buat akun Owner pertama</button>
           </div>
@@ -35,8 +38,8 @@
             <button type="button" id="btn-setup-back" class="back"></button>
             <h2 class="auth-h">Buat akun Owner</h2>
             <p class="auth-sub">Belum ada akun. Isi nama dan username, lalu buat PIN 6 angka.</p>
-            <input type="text" id="setup-name" class="big" autocomplete="name" placeholder="Nama lengkap" aria-label="Nama lengkap">
-            <input type="text" id="setup-user" class="big" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="username" aria-label="Username">
+            <input type="text" id="setup-name" class="big" autocomplete="name" placeholder="Isi nama lengkap" aria-label="Nama lengkap">
+            <input type="text" id="setup-user" class="big" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Isi username" aria-label="Username">
             <button type="submit" class="btn dark big" id="btn-setup-next">Lanjut</button>
           </div>
 
@@ -118,14 +121,17 @@
   <script src="js/calc.js"></script>
   <script src="js/core.js"></script>
   <script src="js/pages-main.js"></script>
+  <script src="js/pages-receiving.js"></script>
   <script src="js/pages-pos.js"></script>
   <script src="js/pages-stock.js"></script>
   <script src="js/pages-daily.js"></script>
   <script src="js/pages-hr.js"></script>
   <script src="js/pages-payroll.js"></script>
+  <script src="js/pages-schedule.js"></script>
   <script src="js/pages-finance.js"></script>
   <script src="js/pages-cashflow.js"></script>
   <script src="js/pages-shopify.js"></script>
+  <script src="js/pages-extra.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

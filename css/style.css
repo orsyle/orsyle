@@ -24,9 +24,13 @@ body {
   font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
-  line-height: 1.45;
-  font-size: 14.5px;
+  line-height: 1.5;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss03";   /* huruf Inter yang lebih jelas: a, l, 1 */
 }
+h1, h2, h3, .stat-v, .top-title h1 { letter-spacing: -.015em; }
+td.right, th.right, td.num, .stat-v, .pay-in, input[type=number] { font-variant-numeric: tabular-nums; }
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
 .small { font-size: .82rem; }
@@ -122,7 +126,7 @@ h3 { font-size: 1.02rem; }
 .tl span { font-size: .76rem; color: var(--muted); }
 
 /* ---------- Form ---------- */
-label { display: block; font-size: .8rem; font-weight: 600; color: #555; margin-bottom: 12px; }
+label { display: block; font-size: .82rem; font-weight: 600; color: #444; margin-bottom: 12px; }
 input, select, textarea {
   display: block; width: 100%; margin-top: 5px; padding: 10px 12px; height: 42px;
   border: 1px solid #d7d7d7; border-radius: 9px; font-size: .95rem; font-weight: 400;
@@ -156,9 +160,9 @@ input[type="file"] { height: auto; padding: 8px; }
 
 /* ---------- Tabel ---------- */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
-th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
-th { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+th { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
 td.wrap, th.wrap { white-space: normal; min-width: 150px; }
 tr:last-child td { border-bottom: 0; }
 td.right, th.right { text-align: right; }
@@ -509,3 +513,24 @@ h4 { margin: 0 0 8px; font-size: .92rem; }
 .steps { margin: 0 0 14px; padding-left: 20px; font-size: .88rem; line-height: 1.7; }
 ul.plain { margin: 0; padding-left: 20px; font-size: .88rem; line-height: 1.75; }
 code { background: var(--soft); padding: 1px 6px; border-radius: 5px; font-size: .84em; }
+
+/* ===== v3.3: jadwal ===== */
+.sch { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 28px; padding: 0 6px; border-radius: 7px; border: 1px solid #e3e3e3; background: #fff; color: #888; font: 600 .62rem/1 inherit; cursor: pointer; white-space: nowrap; }
+i.sch { cursor: default; font-style: normal; }
+.sch.off { background: #ececec; color: #555; }
+.sch.sh { background: #fff; color: #222; border-color: #bbb; }
+.sch.full { background: #111; color: #fff; border-color: #111; }
+.sch.auto { color: #ccc; border-style: dashed; }
+.sch:not(.ov):not(.auto):not(i) { opacity: .6; }
+.sch.ov { box-shadow: 0 0 0 2px #111; opacity: 1; }
+.sch-grid td { padding: 0; }
+
+/* ===== v3.3: kerapian tipografi ===== */
+::placeholder { color: #a3a3a3; font-weight: 400; }
+.it-name { min-width: 170px; }
+.card-h h3 { letter-spacing: -.01em; }
+.muted { color: var(--muted); }
+@media (max-width: 699px) {
+  input, select, textarea { font-size: 16px !important; }   /* mencegah iPhone memperbesar layar saat mengetik */
+  table { font-size: .9rem; }
+}

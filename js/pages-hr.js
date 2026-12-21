@@ -16,7 +16,7 @@ PAGES.checklist = async function () {
     sb.from("attendance").select("*").eq("user_id", me.id).eq("work_date", today()).maybeSingle(),
   ]).then((r) => r.map(unwrap));
 
-  const activeShifts = shifts.filter((s) => s.active);
+  const activeShifts = shifts.filter((s) => s.active && s.auto_pick !== false);
   if (!activeShifts.length) {
     $("#main").innerHTML = card("Checklist belum bisa dipakai", "", `<p class="muted">Belum ada shift aktif. ${owner ? "Tambahkan shift di menu Absensi." : "Minta Owner menambahkan shift."}</p>`);
     return;
@@ -58,7 +58,7 @@ PAGES.checklist = async function () {
     ? card("Kelola tugas checklist", "Tambah, ubah, urutkan, nonaktifkan, atau hapus tugas tiap shift (pagi dan siang)",
         `<form id="tpl-form" class="row end mb">
           <label style="flex:0 0 170px">Shift <select name="shift_id">${activeShifts.map((s) => `<option value="${s.id}" ${s.id === tab ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
-          <label style="flex:1;min-width:200px">Tugas baru <input name="title" required placeholder="mis. Cek stok packaging"></label>
+          <label style="flex:1;min-width:200px">Tugas baru <input name="title" required placeholder="Isi tugas checklist"></label>
           <button class="btn dark" type="submit">+ Tambah tugas</button>
         </form>` +
         tbl([{ h: "Shift" }, { h: "Tugas", cls: "wrap" }, { h: "Status" }, { h: "" }],
@@ -153,27 +153,31 @@ PAGES.absensi = async function () {
   const m = state.attMonth || today().slice(0, 7);
   const from = monthStart(m + "-01"), to = monthEnd(m + "-01");
 
-  const [shifts, todayRow, rows] = await Promise.all([
+  const horizon = Calc.addDays(today(), 14) > to ? Calc.addDays(today(), 14) : to;
+  const [shifts, todayRow, rows, sched] = await Promise.all([
     sb.from("shifts").select("*").order("start_time"),
     sb.from("attendance").select("*").eq("user_id", me.id).eq("work_date", today()).maybeSingle(),
     sb.from("attendance").select("*").gte("work_date", from).lte("work_date", to).order("work_date", { ascending: false }),
+    sb.from("work_schedule").select("*").gte("work_date", from < today() ? from : today()).lte("work_date", horizon),
   ]).then((r) => r.map(unwrap));
   const activeShifts = shifts.filter((s) => s.active);
+  const plan = resolveShift(me, today(), sched, activeShifts);
 
   const names = {};
   if (owner) unwrap(await sb.from("profiles").select("id, full_name, username")).forEach((p) => (names[p.id] = p.full_name || p.username));
   else names[me.id] = me.full_name || me.username;
 
-  const guess = pickShift(activeShifts, new Date());
+  const guess = plan.shift || pickShift(activeShifts, new Date());
   let status = "Anda belum absen hari ini.";
   if (todayRow && !todayRow.check_out)
     status = `Masuk pukul <b>${fmtTime(todayRow.check_in)}</b> (${esc(todayRow.shift_name || "tanpa shift")}${todayRow.late_minutes ? `, terlambat ${todayRow.late_minutes} menit` : ""}). Jangan lupa absen pulang.`;
   if (todayRow && todayRow.check_out)
     status = `Masuk <b>${fmtTime(todayRow.check_in)}</b> · Pulang <b>${fmtTime(todayRow.check_out)}</b>. Terima kasih!`;
   const hint = !todayRow && guess
-    ? `<p class="muted small">Shift terdekat saat ini: <b>${esc(guess.name)}</b> (${hhmm(guess.start_time)}–${hhmm(guess.end_time)}). Dipilih otomatis saat Anda absen masuk.</p>` : "";
+    ? `<p class="muted small">Shift terdekat saat ini: <b>${esc(guess.name)}</b> (${hhmm(guess.start_time)}–${hhmm(guess.end_time)}). ${plan.shift ? "Sesuai jadwal Anda." : "Dipilih otomatis saat Anda absen masuk."}</p>` : "";
+  const offNote = !todayRow && plan.off ? `<p><span class="badge dark">Jadwal LIBUR hari ini</span> <span class="muted small">Absen tetap bisa dilakukan bila Anda diminta masuk.</span></p>` : "";
 
-  const today_ = card(`Hari ini · ${fmtDate(today())}`, "", `<p>${status}</p>${hint}
+  const today_ = card(`Hari ini · ${fmtDate(today())}`, "", `<p>${status}</p>${offNote}${hint}
     <div class="row"><button class="btn dark" id="btn-in" ${todayRow ? "disabled" : ""}>Absen Masuk</button>
     <button class="btn" id="btn-out" ${!todayRow || todayRow.check_out ? "disabled" : ""}>Absen Pulang</button></div>`);
 
@@ -182,8 +186,14 @@ PAGES.absensi = async function () {
     const settings = unwrap(await sb.from("settings").select("*").eq("id", 1).single());
     const people = owner ? unwrap(await sb.from("profiles").select("*").eq("active", true).order("created_at")) : [me];
     const daysBy = {};
-    people.forEach((p) => (daysBy[p.id] = Calc.attendanceDays(p, m, rows, today(), settings)));
-    summary = card("Rekap bulanan " + monthLabel(m), "Hijau = tepat waktu · kuning = telat · merah = tidak masuk", attGridHtml(people, daysBy, m));
+    people.forEach((p) => (daysBy[p.id] = Calc.attendanceDays(p, m, rows, today(), settings, sched)));
+    const mine = [];
+    for (let i = 0; i < 14; i++) {
+      const d = Calc.addDays(today(), i), x = resolveShift(me, d, sched, activeShifts);
+      mine.push([`${DOWN[Calc.weekday(d)]}, ${fmtDate(d)}${i === 0 ? ' <span class="badge">Hari ini</span>' : ""}`,
+        x.off ? '<span class="badge dark">Libur</span>' : x.shift ? `<b>${esc(x.shift.name)}</b> <span class="muted small">${hhmm(x.shift.start_time)}–${hhmm(x.shift.end_time)}</span>` : '<span class="muted">Shift otomatis (sesuai jam datang)</span>']);
+    }
+    summary = card("Jadwal saya (14 hari ke depan)", "Libur dan full shift diatur Owner", tbl([{ h: "Tanggal" }, { h: "Jadwal" }], mine)) + '<div class="mt"></div>' + card("Rekap bulanan " + monthLabel(m), "Hijau = tepat waktu · kuning = telat · merah = tidak masuk", attGridHtml(people, daysBy, m));
   }
   if (owner) {
     const agg = {};
@@ -216,7 +226,7 @@ PAGES.absensi = async function () {
   const shiftCard = owner
     ? card("Jadwal shift", "Atur jam masuk & pulang. Karyawan otomatis masuk ke shift dengan jam mulai terdekat",
         `<form id="shift-form" class="row end mb">
-          <label>Nama shift <input name="name" placeholder="Pagi" required></label>
+          <label>Nama shift <input name="name" placeholder="Isi nama shift" required></label>
           <label>Jam masuk <input type="time" name="start_time" required></label>
           <label>Jam pulang <input type="time" name="end_time" required></label>
           <button class="btn dark" type="submit">+ Tambah shift</button>
@@ -239,7 +249,9 @@ PAGES.absensi = async function () {
   $("#btn-in").addEventListener("click", () =>
     safe(async () => {
       const now = new Date();
-      const shift = pickShift(activeShifts, now);
+      let shift = plan.shift;
+      if (plan.off && !confirm("Hari ini jadwal LIBUR Anda. Tetap absen masuk?")) return;
+      if (!shift) shift = pickShift(activeShifts, now);
       if (!shift) throw new Error("Belum ada jadwal shift aktif. Minta Owner menambahkannya di menu Absensi.");
       const nowMin = now.getHours() * 60 + now.getMinutes();
       const late = Math.max(0, wrapDiff(nowMin - toMin(shift.start_time)));
@@ -314,9 +326,9 @@ PAGES.karyawan = async function () {
 
   const form = `<form id="user-form">
     <div class="fgrid">
-      <label>Nama lengkap <input name="full_name" required placeholder="Siti Aminah"></label>
-      <label>Username <input name="username" required pattern="[a-z0-9._\\-]{3,30}" autocapitalize="none" autocomplete="off" placeholder="siti" title="3-30 karakter: huruf kecil, angka, titik, strip"></label>
-      <label>PIN awal (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" placeholder="mis. 482915" title="PIN harus 6 angka"></label>
+      <label>Nama lengkap <input name="full_name" required placeholder="Isi nama lengkap"></label>
+      <label>Username <input name="username" required pattern="[a-z0-9._\\-]{3,30}" autocapitalize="none" autocomplete="off" placeholder="Isi username (huruf kecil/angka)" title="3-30 karakter: huruf kecil, angka, titik, strip"></label>
+      <label>PIN awal (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" placeholder="Isi PIN 6 angka" title="PIN harus 6 angka"></label>
       <label>Peran <select name="role"><option value="staff">Staff (kasir, stok, absen, checklist, barang datang)</option><option value="owner">Owner (akses penuh)</option></select></label>
     </div>
     <button class="btn dark" type="submit">+ Buat akun</button>
@@ -367,7 +379,7 @@ PAGES.karyawan = async function () {
   }));
   $$("[data-reset]").forEach((b) => b.addEventListener("click", () => {
     const p = people.find((x) => x.id === b.dataset.reset);
-    openModal(`Reset PIN: ${p.username}`, `<label>PIN baru (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" title="PIN harus 6 angka" placeholder="mis. 482915"></label>`, async (f) => {
+    openModal(`Reset PIN: ${p.username}`, `<label>PIN baru (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" title="PIN harus 6 angka" placeholder="Isi PIN 6 angka"></label>`, async (f) => {
       if (!isPin(f.get("password"))) throw new Error(PIN_RULE);
       unwrap(await sb.rpc("admin_set_password", { p_user: p.id, p_password: f.get("password") }));
       toast("PIN diganti");

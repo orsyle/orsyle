@@ -28,6 +28,7 @@ PAGES.shopify = async function () {
     sb.from("items").select("id", { count: "exact", head: true }).eq("active", true),
     sb.from("items").select("id", { count: "exact", head: true }).eq("active", true).not("shopify_inventory_item_id", "is", null),
   ]);
+  const accs = unwrap(await sb.from("cash_accounts").select("id, name").eq("active", true).order("sort"));
   const when = (t) => (t ? new Date(t).toLocaleString("id-ID") : "-");
   const pill = st.enabled ? '<span class="badge dark">Aktif</span>' : '<span class="badge line">Nonaktif</span>';
   const warn = !CONFIG.SHOPIFY_ENABLED ? `<div class="note">Fitur ini belum dinyalakan di aplikasi. Setelah Edge Function terpasang (lihat README bagian Shopify), ubah <b>SHOPIFY_ENABLED: true</b> di <code>js/config.js</code>.</div>` : "";
@@ -57,14 +58,25 @@ PAGES.shopify = async function () {
       </div>
       <div id="sh-out" class="muted small" style="margin-top:12px;white-space:pre-wrap"></div>`)}
     <div class="mt"></div>
+    ${card("Penjualan online otomatis", "Setiap pesanan website langsung masuk Riwayat Penjualan (berlabel Online), mengurangi stok, dan tercatat di Kas & Bank. Tidak perlu input lagi", `
+      <div class="row"><label style="margin:0;min-width:240px">Uang penjualan website masuk ke rekening <select id="sh-acc"><option value="">Pilih rekening</option>${accs.map((a) => `<option value="${a.id}" ${a.id === st.account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+      <button class="btn dark" id="sh-accsave">Simpan</button></div>
+      <p class="muted small" style="margin-top:10px">Pesanan dibatalkan atau di-refund otomatis dikoreksi (stok kembali, uang dicatat sebagai retur). Pesanan yang masuk sebelum rekening dipilih ikut dibukukan saat Anda menyimpan.</p>`)}
+    <div class="mt"></div>
     ${card("Aturan penting", "", `<ul class="plain">
       <li>Stok <b>sistem ini adalah patokan</b>. Jangan mengubah stok langsung di Shopify: angkanya akan ditimpa lagi oleh angka dari sini.</li>
       <li>Penjualan di website dan di kasir sama-sama mengurangi stok di sini hanya satu kali (pesanan yang sama yang terkirim dua kali diabaikan).</li>
       <li>Pesanan dibatalkan atau di-refund dengan opsi kembalikan stok akan menambah stok kembali, tanpa melebihi jumlah yang pernah dipesan.</li>
-      <li>Hanya stok yang tersambung. Pendapatan penjualan website dicatat dari laporan Shopify sendiri.</li>
+      <li>Stok dan penjualan website sudah otomatis; yang tidak terkirim otomatis hanyalah pesanan untuk produk yang belum dicocokkan (muncul di peringatan di atas).</li>
       <li>Memakai satu lokasi stok. Bila pesanan diedit setelah dibuat (tambah / ubah barang), sesuaikan stok lewat Stock Opname.</li>
     </ul>`)}`;
 
+  $("#sh-accsave").addEventListener("click", () => safe(async () => {
+    const v = $("#sh-acc").value;
+    if (!v) throw new Error("Pilih rekening dulu");
+    const n = unwrap(await sb.rpc("shopify_set_account", { p_account: v }));
+    toast(n ? `Disimpan, ${n} penjualan online lama ikut dibukukan` : "Rekening disimpan"); go("shopify");
+  }));
   const out = (t) => ($("#sh-out").textContent = t);
   const run = (id, fn) => $(id).addEventListener("click", () => safe(async () => { out("Memproses..."); try { await fn(); } catch (e) { out("Gagal: " + e.message); throw e; } }));
   let loc = st.location_id;
