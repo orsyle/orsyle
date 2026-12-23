@@ -212,6 +212,31 @@ async function uploadItemPhoto(file) {
 }
 const photoUrl = (p) => (p ? sb.storage.from("product-photos").getPublicUrl(p).data.publicUrl : null);
 
+/* ---------- Ukuran + stok awal per ukuran (dipakai tambah barang & ajukan barang baru) ---------- */
+function sizeRowHtml(size = "", stock = "") {
+  return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran (mis. S, M, 40)" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="Stok awal" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
+}
+function sizeBlockHtml() {
+  return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">Ukuran dan stok awal tiap ukuran</div><div id="sz-list">${sizeRowHtml()}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran.</p></div>`;
+}
+function bindSizeBlock() {
+  const list = $("#sz-list");
+  if (!list) return;
+  $("#sz-add").addEventListener("click", () => { list.insertAdjacentHTML("beforeend", sizeRowHtml()); const i = $$("input[name=sz_name]", list); i[i.length - 1].focus(); });
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-szdel]");
+    if (!b) return;
+    if ($$(".sz-row", list).length > 1) b.closest(".sz-row").remove(); else $$("input", list).forEach((i) => (i.value = ""));
+  });
+}
+function readSizeList(f) {
+  const names = f.getAll("sz_name"), stocks = f.getAll("sz_stock");
+  const list = names.map((n, i) => ({ size: String(n).trim(), stock: Math.max(0, Math.round(numIn(stocks[i]) || 0)) })).filter((x) => x.size || x.stock);
+  const seen = new Set();
+  for (const x of list) { const k = x.size.toLowerCase(); if (seen.has(k)) throw new Error(`Ukuran "${x.size}" diisi dua kali`); seen.add(k); }
+  return list.length ? list : [{ size: "", stock: 0 }];
+}
+
 async function itemForm(it, cost) {
   const isNew = !it;
   it = it || { name: "", brand: "", category: "", color: "", size: "", sell_price: "", min_stock: 0, active: true };
@@ -225,14 +250,12 @@ async function itemForm(it, cost) {
       <label>Kategori <input name="category" value="${esc(it.category || "")}" placeholder="Isi kategori"></label>
       <label>Warna <input name="color" value="${esc(it.color || "")}"></label>
       ${isNew
-        ? '<label>Ukuran (pisahkan koma) <input name="sizes" placeholder="Isi size, pisahkan dengan koma"></label>'
+        ? ""
         : `<label>Ukuran <input name="size" value="${esc(it.size || "")}"></label>`}
       <label>Harga jual (Rp) <input name="sell_price" type="text" inputmode="numeric" value="${it.sell_price ? Math.round(it.sell_price) : ""}"></label>
       ${isOwner() ? `<label>Harga modal (Rp) <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>` : ""}
       <label>Batas stok menipis <input name="min_stock" type="text" inputmode="numeric" value="${it.min_stock || 0}"></label>
-      ${isNew
-        ? '<label>Stok awal (tiap ukuran) <input name="stock" type="text" inputmode="numeric" placeholder="0"></label>'
-        : ""}
+      ${isNew ? sizeBlockHtml() : ""}
       ${isNew ? "" : `<label class="check full"><input type="checkbox" name="active" ${it.active ? "checked" : ""}> Barang aktif (tampil di kasir)</label>`}
     </div>
     ${isNew || !isOwner() ? "" : '<hr class="sep"><button type="button" class="btn danger" id="it-del">Hapus barang ini</button>'}
@@ -246,16 +269,16 @@ async function itemForm(it, cost) {
       const c = numIn(f.get("cost"));
       const dupMsg = (e) => (/duplicate|unique|uq_items|23505/i.test(e.message) ? "Varian yang sama (nama, brand, warna, ukuran) atau barcode tersebut sudah ada" : e.message);
       if (isNew) {
-        const sizes = String(f.get("sizes") || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const rowsIn = (sizes.length ? sizes : [null]).map((size) => ({ ...base, size }));
+        const szList = readSizeList(f);
+        const rowsIn = szList.map((x) => ({ ...base, size: x.size || null }));
         const r = await sb.from("items").insert(rowsIn).select("id");
         if (r.error) throw new Error(dupMsg(r.error));
         const ids = r.data.map((x) => x.id);
         const ph = f.get("photo");
         if (ph && ph.size) { const up = await uploadItemPhoto(ph); unwrap(await sb.from("items").update({ photo_path: up.path }).in("id", ids)); }
         if (c != null) unwrap(await sb.from("item_costs").insert(ids.map((id) => ({ item_id: id, cost: c }))));
-        const st = numIn(f.get("stock"));
-        if (st) unwrap(await sb.from("stock_movements").insert(ids.map((id) => ({ item_id: id, qty: Math.round(st), kind: "opening", note: "Stok awal" }))));
+        const mv = ids.map((id, i) => ({ item_id: id, qty: szList[i].stock, kind: "opening", note: "Stok awal" })).filter((m) => m.qty > 0);
+        if (mv.length) unwrap(await sb.from("stock_movements").insert(mv));
         toast(`${ids.length} varian ditambahkan`);
       } else {
         const r = await sb.from("items").update({ ...base, size: f.get("size").trim() || null, active: f.get("active") === "on" }).eq("id", it.id);
@@ -275,6 +298,7 @@ async function itemForm(it, cost) {
       }
       go("produk");
     });
+  bindSizeBlock();
   if (!isNew && isOwner()) $("#it-del").addEventListener("click", () => { closeModal(); safe(() => deleteItem(it)); });
 }
 

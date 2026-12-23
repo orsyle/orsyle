@@ -58,6 +58,7 @@ drop function if exists public.audit_row()  cascade;
 drop function if exists public.shopify_book_online(uuid)  cascade;
 drop function if exists public.request_create(text, uuid, uuid, integer, numeric, text) cascade;
 drop function if exists public.request_decide(uuid, boolean, text) cascade;
+drop function if exists public.request_item_sizes(text, text, text, text, jsonb, numeric, text) cascade;
 drop function if exists public.request_item_new(text, text, text, text, text, numeric, integer, text) cascade;
 drop view if exists public.pay_settings cascade;
 drop view if exists public.team_basic cascade;

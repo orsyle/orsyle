@@ -1,4 +1,4 @@
-# Orsyle System v3.9 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.10 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -119,6 +119,14 @@ Setelah update: jalankan lagi `supabase/schema.sql` (membuat kolom foto dan temp
 - **Foto barang**: di Barang & Stok, tombol **Ubah** (atau **Tambah barang**) punya isian **Foto barang**. Foto otomatis dikecilkan (maks 720 px, JPEG, sekitar 40-110 KB; foto 12 MB dari kamera menjadi sekitar 100 KB) sebelum diunggah. Satu foto berlaku untuk semua size barang yang sama (nama + brand + warna). Yang bisa mengunggah: Owner dan Supervisor.
 - **Tampilan Kasir**: satu barang = satu kartu berfoto (nama, brand, warna, harga, stok total). Ketuk kartu untuk melihat size: yang tersedia ditulis **Stock : n**, yang habis berwarna abu-abu, garis putus-putus, dan tidak bisa dipilih.
 - Foto disimpan di Supabase Storage (bucket publik `product-photos`, tautan foto bisa dibuka siapa pun yang tahu alamatnya). Jangan unggah foto yang bersifat rahasia.
+
+## C9. Lebih sederhana (v3.10)
+
+- **Stok awal beda tiap ukuran.** Di Tambah barang (dan Ajukan barang baru untuk karyawan) ada baris Ukuran + Stok awal. Tekan "+ Tambah ukuran" untuk ukuran lain.
+- **PO & Receiving lebih ringkas.** Daftar: satu baris per PO/kedatangan (Tanggal, Brand, No., Barang, Status, Total, Pembayaran) lalu PDF. Form: Tahap (PO / Sudah datang), Brand, Tanggal, No. PO/invoice, Total tagihan, lalu baris Nama, Warna, Size, Jumlah (+ harga untuk Owner). Kategori, qty surat jalan, defect, PIC, jatuh tempo, dll ada di "Detail lain" atau centang "Tampilkan kolom detail".
+- **Barang datang otomatis masuk stok.** Simpan dengan tahap "Sudah datang": barang yang sudah ada bertambah stoknya, barang baru dibuat otomatis (foto ikut dari ukuran lain yang sama). Tombol "Masukkan ke stok" hanya cadangan bila otomatis gagal.
+- **Pelanggan opsional di Kasir.** Saat bayar ada kolom nama dan No. HP (boleh kosong). Nama baru otomatis tersimpan di menu Pelanggan.
+- **Wajib jalankan ulang `supabase/schema.sql`** (ada fungsi baru).
 
 ## D. Masalah umum
 

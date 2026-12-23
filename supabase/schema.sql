@@ -2098,3 +2098,132 @@ drop policy if exists "photos_update" on storage.objects;
 create policy "photos_update" on storage.objects for update to authenticated using (bucket_id = 'product-photos' and public.is_manager()) with check (bucket_id = 'product-photos' and public.is_manager());
 drop policy if exists "photos_delete" on storage.objects;
 create policy "photos_delete" on storage.objects for delete to authenticated using (bucket_id = 'product-photos' and public.is_manager());
+
+
+-- v3.10: stok awal berbeda tiap ukuran (pengajuan karyawan), foto ikut ke ukuran baru
+create or replace function public.request_item_sizes(p_name text, p_brand text, p_category text, p_color text, p_list jsonb, p_price numeric, p_note text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_name text; v_txt text;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'Isi nama barang'; end if;
+  if jsonb_typeof(p_list) <> 'array' or jsonb_array_length(p_list) = 0 then raise exception 'Isi minimal satu ukuran'; end if;
+  select coalesce(full_name, username) into v_name from public.profiles where id = auth.uid();
+  select string_agg(coalesce(nullif(trim(e->>'size'), ''), '-') || ' x' || coalesce(e->>'stock', '0'), ', ') into v_txt from jsonb_array_elements(p_list) e;
+  insert into public.requests (kind, summary, note, payload, created_by, created_name)
+  values ('barang', 'Barang baru: ' || trim(p_name) || coalesce(' (' || nullif(trim(p_brand), '') || ')', '') || ', harga Rp ' || coalesce(p_price, 0)::bigint || ', stok awal ' || v_txt,
+          nullif(trim(p_note), ''),
+          jsonb_build_object('name', trim(p_name), 'brand', nullif(trim(p_brand), ''), 'category', nullif(trim(p_category), ''), 'color', nullif(trim(p_color), ''), 'list', p_list, 'price', coalesce(p_price, 0)),
+          auth.uid(), v_name)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.request_item_sizes(text, text, text, text, jsonb, numeric, text) from public, anon;
+grant execute on function public.request_item_sizes(text, text, text, text, jsonb, numeric, text) to authenticated;
+
+create or replace function public.request_decide(p_id uuid, p_approve boolean, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare r public.requests; it public.items; v_name text; v_delta integer;
+begin
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor yang boleh memutuskan'; end if;
+  select * into r from public.requests where id = p_id for update;
+  if not found then raise exception 'Permintaan tidak ditemukan'; end if;
+  if r.status <> 'pending' then raise exception 'Permintaan ini sudah diputuskan'; end if;
+  select coalesce(full_name, username) into v_name from public.profiles where id = auth.uid();
+  if p_approve then
+    if r.kind = 'stok' then
+      select * into it from public.items where id = r.item_id for update;
+      if not found then raise exception 'Barang sudah dihapus'; end if;
+      v_delta := r.new_qty - it.qty_on_hand;
+      if v_delta <> 0 then
+        insert into public.stock_movements (item_id, qty, kind, ref_type, ref_id, note)
+        values (r.item_id, v_delta, 'adjust', 'request', r.id, 'Permintaan ' || coalesce(r.created_name, '') || (case when r.note is null then '' else ': ' || r.note end));
+      end if;
+    elsif r.kind = 'harga' then
+      update public.items set sell_price = r.new_price where id = r.item_id;
+      if not found then raise exception 'Barang sudah dihapus'; end if;
+    elsif r.kind = 'barang' then
+      declare v_item uuid; v_pl jsonb := r.payload; e jsonb; sz text;
+      begin
+        if jsonb_typeof(v_pl->'list') = 'array' then
+          for e in select * from jsonb_array_elements(v_pl->'list') loop
+            insert into public.items (name, brand, category, color, size, sell_price)
+            values (v_pl->>'name', v_pl->>'brand', v_pl->>'category', v_pl->>'color', nullif(trim(e->>'size'), ''), (v_pl->>'price')::numeric) returning id into v_item;
+            if coalesce((e->>'stock')::integer, 0) > 0 then
+              insert into public.stock_movements (item_id, qty, kind, ref_type, ref_id, note) values (v_item, (e->>'stock')::integer, 'opening', 'request', r.id, 'Stok awal (permintaan)');
+            end if;
+          end loop;
+        else
+          foreach sz in array (case when length(trim(coalesce(v_pl->>'sizes', ''))) = 0 then array[null]::text[] else regexp_split_to_array(trim(v_pl->>'sizes'), '\s*,\s*') end) loop
+            insert into public.items (name, brand, category, color, size, sell_price)
+            values (v_pl->>'name', v_pl->>'brand', v_pl->>'category', v_pl->>'color', sz, (v_pl->>'price')::numeric) returning id into v_item;
+            if (v_pl->>'stock')::integer > 0 then
+              insert into public.stock_movements (item_id, qty, kind, ref_type, ref_id, note) values (v_item, (v_pl->>'stock')::integer, 'opening', 'request', r.id, 'Stok awal (permintaan)');
+            end if;
+          end loop;
+        end if;
+      end;
+    elsif r.kind = 'batal' then
+      if r.sale_id is null then raise exception 'Penjualan sudah dihapus'; end if;
+      if (select channel from public.sales where id = r.sale_id) = 'online' then raise exception 'Penjualan online dibatalkan lewat Shopify'; end if;
+      perform public.pos_void_sale(r.sale_id, 'Permintaan ' || coalesce(r.created_name, '') || coalesce(': ' || r.note, ''));
+    end if;
+  end if;
+  update public.requests set status = case when p_approve then 'approved' else 'rejected' end,
+         decided_name = v_name, decided_at = now(), decision_note = nullif(trim(p_note), '') where id = p_id;
+end;
+$$;
+revoke all on function public.request_decide(uuid, boolean, text) from public, anon;
+grant execute on function public.request_decide(uuid, boolean, text) to authenticated;
+
+create or replace function public.post_receipt_to_stock(p_receipt uuid)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.goods_receipts; l record; v_item uuid; v_cnt integer := 0; v_q integer;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  select * into r from public.goods_receipts where id = p_receipt for update;
+  if not found then raise exception 'Kedatangan tidak ditemukan'; end if;
+  if r.stage = 'po' then raise exception 'Barang belum datang. Ubah tahap menjadi Sudah datang dulu'; end if;
+  if r.stock_posted then raise exception 'Kedatangan ini sudah dimasukkan ke stok'; end if;
+
+  for l in select * from public.goods_receipt_items where receipt_id = p_receipt and qty_received - defect_qty > 0 order by sort loop
+    v_q := l.qty_received - l.defect_qty;
+    v_item := l.item_id;
+    if v_item is null then
+      select id into v_item from public.items
+       where lower(name) = lower(trim(l.item_name))
+         and lower(coalesce(brand, ''))  = lower(coalesce(trim(r.brand), ''))
+         and lower(coalesce(color, ''))  = lower(coalesce(trim(l.color), ''))
+         and lower(coalesce(size, ''))   = lower(coalesce(trim(l.size), ''))
+       limit 1;
+    end if;
+    if v_item is null then
+      insert into public.items (name, brand, category, color, size, sell_price, photo_path)
+      values (trim(l.item_name), nullif(trim(r.brand), ''), nullif(trim(l.category), ''),
+              nullif(trim(l.color), ''), nullif(trim(l.size), ''), coalesce(l.sell_price, 0),
+              (select i2.photo_path from public.items i2 where lower(i2.name) = lower(trim(l.item_name)) and lower(coalesce(i2.brand, '')) = lower(coalesce(trim(r.brand), '')) and lower(coalesce(i2.color, '')) = lower(coalesce(trim(l.color), '')) and i2.photo_path is not null limit 1))
+      returning id into v_item;
+    elsif coalesce(l.sell_price, 0) > 0 then
+      update public.items set sell_price = l.sell_price, active = true where id = v_item;
+    end if;
+    if coalesce(l.unit_cost, 0) > 0 then
+      insert into public.item_costs (item_id, cost) values (v_item, l.unit_cost)
+      on conflict (item_id) do update set cost = excluded.cost, updated_at = now();
+    end if;
+
+    update public.goods_receipt_items set item_id = v_item where id = l.id;
+    insert into public.stock_movements (item_id, move_date, qty, kind, ref_type, ref_id, note)
+    values (v_item, public.today_local(), v_q, 'receipt', 'receipt', p_receipt,
+            'Barang datang ' || coalesce(r.invoice_no, r.brand));
+    v_cnt := v_cnt + 1;
+  end loop;
+
+  update public.goods_receipts set stock_posted = true, stock_posted_at = now() where id = p_receipt;
+  return v_cnt;
+end;
+$$;
+revoke all on function public.post_receipt_to_stock(uuid) from public, anon;
+grant execute on function public.post_receipt_to_stock(uuid) to authenticated;

@@ -275,7 +275,10 @@ PAGES.kasir = async function () {
       <div id="pay-quick" class="chips"></div>
       <button type="button" class="link" id="pay-split">+ Bagi pembayaran (lebih dari 1 metode)</button>
       <div id="pay-sum" class="pay-sum"></div>
-      <label style="margin-top:12px">Nama pelanggan (opsional) <input name="customer" autocomplete="off" list="cust-list" placeholder="Isi nama pelanggan"></label>
+      <div class="fgrid" style="margin-top:12px">
+        <label>Nama pelanggan (opsional) <input name="customer" autocomplete="off" list="cust-list" placeholder="Isi nama pelanggan"></label>
+        <label>No. HP / WhatsApp (opsional) <input name="cphone" type="tel" inputmode="tel" autocomplete="off" placeholder="Isi nomor HP"></label>
+      </div>
       <datalist id="cust-list">${(state._customers || []).map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist>`,
       async (f) => {
         const paid = pays.reduce((a, p) => a + p.amount, 0);
@@ -288,6 +291,7 @@ PAGES.kasir = async function () {
           p_note: null,
         }));
         const change = paid - t.total;
+        await saveCustomer(f.get("customer"), f.get("cphone"));
         shopifyPush();   // kirim stok baru ke Shopify (diam-diam, tidak menghambat kasir)
         P.cart = []; P.disc = { type: "rp", value: 0 };
         renderCart();
@@ -296,6 +300,8 @@ PAGES.kasir = async function () {
       }, "Selesaikan penjualan");
 
     const body = $("#modal-body");
+    const cn = $('#modal-body [name="customer"]'), cp = $('#modal-body [name="cphone"]');
+    cn.addEventListener("input", () => { const c = (state._customers || []).find((x) => x.name.toLowerCase() === cn.value.trim().toLowerCase()); if (c && c.phone && !cp.value) cp.value = c.phone; });
     const submit = $('#modal-form button[type="submit"]');
     const digits = (s) => parseInt(String(s).replace(/\D/g, ""), 10) || 0;
 
@@ -454,4 +460,16 @@ async function saleDetail(id) {
       go("penjualan");
     }, "Ya, batalkan"), 0);
   });
+}
+
+/* simpan pelanggan (opsional): nama baru dibuat, nama yang sudah ada diperbarui nomor HP-nya bila diisi. Gagal = tidak menghambat penjualan */
+async function saveCustomer(name, phone) {
+  name = String(name || "").trim(); phone = String(phone || "").trim();
+  if (!name) return;
+  try {
+    const ex = unwrap(await sb.from("customers").select("id, phone").ilike("name", name.replace(/[%_]/g, "\\$&")).limit(1));
+    if (ex.length) { if (phone && ex[0].phone !== phone) unwrap(await sb.from("customers").update({ phone }).eq("id", ex[0].id)); }
+    else unwrap(await sb.from("customers").insert({ name, phone: phone || null }));
+    state._customers = unwrap(await sb.from("customers").select("name, phone").order("name"));
+  } catch (e) { console.warn("saveCustomer:", e.message); }
 }

@@ -572,3 +572,12 @@ body.kasir-mode .content { margin-left: 0; padding: 14px 18px 40px; }
 .sz-out span, .sz-out em { color: #a3a3a3; }
 .ph-prev { display: block; width: 84px; height: 84px; object-fit: cover; border-radius: 10px; margin: 6px 0; }
 @media (max-width: 699px) { .pos-results { grid-template-columns: 1fr 1fr; } }
+
+/* v3.10 - form PO & receiving lebih ringkas */
+#items-wrap.hide-x .x-col { display: none; }
+.chk { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: .85rem; font-weight: 400; color: var(--muted); }
+.chk input { width: auto; margin: 0; }
+details.more { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+details.more summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.sz-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+.sz-row input { margin: 0; }

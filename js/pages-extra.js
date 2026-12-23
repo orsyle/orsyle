@@ -305,13 +305,13 @@ function askNewItem() {
       <label>Brand <input name="brand" placeholder="Isi brand"></label>
       <label>Kategori <input name="category" placeholder="Isi kategori"></label>
       <label>Warna <input name="color" placeholder="Isi warna"></label>
-      <label>Size (pisahkan koma) <input name="sizes" placeholder="Isi size, pisahkan dengan koma"></label>
       <label>Harga jual (Rp) <input name="price" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
-      <label>Stok awal (tiap size) <input name="stock" type="number" inputmode="numeric" min="0" step="1" placeholder="Isi jumlah stok"></label>
+      ${sizeBlockHtml()}
       <label class="full">Keterangan <input name="note" placeholder="Isi keterangan tambahan"></label></div>`, async (f) => {
-    await submitRequest(sb.rpc("request_item_new", { p_name: f.get("name"), p_brand: f.get("brand"), p_category: f.get("category"), p_color: f.get("color"), p_sizes: f.get("sizes"),
-      p_price: Number(f.get("price") || 0), p_stock: Math.round(Number(f.get("stock") || 0)), p_note: f.get("note") }));
+    await submitRequest(sb.rpc("request_item_sizes", { p_name: f.get("name"), p_brand: f.get("brand"), p_category: f.get("category"), p_color: f.get("color"), p_list: readSizeList(f),
+      p_price: Number(f.get("price") || 0), p_note: f.get("note") }));
   }, "Ajukan");
+  bindSizeBlock();
 }
 function askVoid(sale) {
   openModal(`Ajukan pembatalan ${sale.sale_no}`, `<p class="muted small">Pembatalan baru dijalankan setelah Owner menyetujui.</p>
@@ -359,10 +359,10 @@ async function poPayCard() {
   const t = today();
   const body = list.length ? `
     <div class="chips mb">${Object.entries(byBrand).sort((a, b) => b[1].rest - a[1].rest).map(([b, v]) => `<span class="badge dark" style="padding:6px 10px;font-size:13px">${esc(b)} · ${rp(v.rest)}</span>`).join(" ")}</div>
-    ${tbl([{ h: "Brand / merch band" }, { h: "PO / Invoice" }, { h: "Tahap" }, { h: "Total", cls: "right" }, { h: "Sudah dibayar", cls: "right" }, { h: "Sisa", cls: "right" }, { h: "Status" }, { h: "Bukti" }, { h: "Jatuh tempo" }, { h: "" }],
+    ${tbl([{ h: "Brand / merch band" }, { h: "No. PO / invoice" }, { h: "Sisa bayar", cls: "right" }, { h: "Status" }, { h: "Bukti" }, { h: "Jatuh tempo" }, { h: "" }],
       list.slice(0, 30).map((x) => { const ps = payStatus(x.due, x.pd), pf = proof[x.r.id] || [];
-        return [`<b>${esc(x.r.brand)}</b>`, esc(x.r.po_no || x.r.invoice_no) || "-", x.r.stage === "po" ? '<span class="badge line">PO</span>' : '<span class="badge dark">Datang</span>',
-          { h: rp(x.due), c: "right" }, { h: rp(x.pd), c: "right" }, { h: `<b>${rp(x.rest)}</b>`, c: "right" }, `<span class="badge ${ps.cls}">${ps.label}</span>`,
+        return [`<b>${esc(x.r.brand)}</b>`, esc(x.r.po_no || x.r.invoice_no) || "-",
+          { h: `<b>${rp(x.rest)}</b>`, c: "right" }, `<span class="badge ${ps.cls}">${ps.label}</span>`,
           pf.length ? `<button class="btn small" data-proof="${pf[pf.length - 1].file_path}" type="button">Lihat (${pf.length})</button>` : '<span class="muted small">Belum ada</span>',
           x.r.due_date ? `<span class="${x.r.due_date < t ? "badge dark" : ""}">${fmtDate(x.r.due_date)}</span>` : "-",
           `<button class="btn small" data-poopen="${x.r.id}" type="button">Buka</button>`]; }), {})}` : '<p class="muted small">Semua PO dan tagihan brand sudah lunas.</p>';
