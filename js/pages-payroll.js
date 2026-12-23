@@ -40,7 +40,7 @@ function attGridHtml(people, daysBy, month) {
 async function loadPay(month, onlyMe) {
   const a = month + "-01", b = monthEnd(a);
   const [settings, profiles, att, entries, kpis, results, sched] = await Promise.all([
-    sb.from("settings").select("*").eq("id", 1).single(),
+    sb.from("pay_settings").select("*").eq("id", 1).single(),
     onlyMe ? Promise.resolve({ data: [me], error: null }) : sb.from("profiles").select("*").eq("active", true).order("created_at"),
     fetchAll(() => sb.from("attendance").select("*").gte("work_date", a).lte("work_date", b)).then((d) => ({ data: d, error: null })),
     fetchAll(() => sb.from("payroll_entries").select("*").gte("work_date", a).lte("work_date", b).order("work_date")).then((d) => ({ data: d, error: null })),

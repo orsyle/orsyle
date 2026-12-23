@@ -7,6 +7,14 @@
    ===================================================================== */
 const CATEGORIES = ["Tees", "Hoodie", "Pants", "Shirt", "Bag", "Ring", "Necklace", "Shoes", "Wallet", "Belt", "Tumbler", "Sandal", "Sunglasses"];
 
+/* status pembayaran: Belum bayar / DP / Lunas */
+function payStatus(due, paid) {
+  if (due <= 0.5) return { key: "none", label: "Tanpa tagihan", cls: "line" };
+  if (paid <= 0.5) return { key: "belum", label: "Belum bayar", cls: "dash" };
+  if (paid + 0.5 < due) return { key: "dp", label: "DP / sebagian", cls: "line" };
+  return { key: "lunas", label: "Lunas", cls: "dark" };
+}
+
 PAGES.barang = async function () {
   return state.recView ? recForm(state.recView) : recList();
 };
@@ -36,8 +44,10 @@ async function recList() {
   receipts.forEach((r) => {
     if (month && !String(r.receipt_date).startsWith(month)) return;
     if (kindF !== "all" && r.kind !== kindF) return;
-    if (stF === "pending" && r.stock_posted) return;
+    if (stF === "po" && r.stage !== "po") return;
+    if (stF === "pending" && (r.stock_posted || r.stage === "po")) return;
     if (stF === "done" && !r.stock_posted) return;
+    if (stF === "dp" && !(owner && payStatus(Calc.actualAmount(r), paid[r.id] || 0).key === "dp")) return;
     if (stF === "belum_lunas" && !(owner && (paid[r.id] || 0) + 0.5 < Calc.actualAmount(r))) return;
     const lines = linesBy[r.id] && linesBy[r.id].length ? linesBy[r.id] : [null];
     lines.forEach((x) => {
@@ -47,7 +57,7 @@ async function recList() {
     });
   });
 
-  const cols = [{ h: "No" }, { h: "Tanggal" }, { h: "Brand" }, { h: "Nama / Kode Produk", cls: "wrap" }, { h: "Kategori" }, { h: "Size" }, { h: "Jenis" },
+  const cols = [{ h: "No" }, { h: "Tanggal" }, { h: "Brand / Merch" }, { h: "Nama / Kode Produk", cls: "wrap" }, { h: "Kategori" }, { h: "Size" }, { h: "Jenis" },
     { h: "Qty Surat Jalan", cls: "right" }, { h: "Qty Diterima", cls: "right" }, { h: "Selisih", cls: "right" }, { h: "Keterangan", cls: "wrap" },
     { h: "Defect", cls: "right" }, { h: "PIC" }, { h: "Invoice" }, { h: "Status Input Sistem" }, { h: "" }];
   const shown = rows.slice(0, 500);
@@ -59,17 +69,17 @@ async function recList() {
       { h: x ? (diff ? `<span class="badge dark">${diff > 0 ? "+" : ""}${diff}</span>` : "0") : "-", c: "right" }, x ? esc(x.note) || "-" : "-",
       { h: x && x.defect_qty ? `<span class="badge line">${x.defect_qty}</span>` : "0", c: "right" }, esc(r.pic) || "-",
       `${esc(r.invoice_no) || "-"}${inv.length ? ` <button class="btn small" data-inv="${inv[0].id}" title="Lihat foto invoice">Lihat</button>` : ""}`,
-      r.stock_posted ? '<span class="badge dark">Done</span>' : '<span class="badge dash">Pending</span>',
+      (r.stage === "po" ? '<span class="badge line">PO</span>' : r.stock_posted ? '<span class="badge dark">Done</span>' : '<span class="badge dash">Pending</span>') + (owner ? ` <span class="badge ${payStatus(Calc.actualAmount(r), paid[r.id] || 0).cls}">${payStatus(Calc.actualAmount(r), paid[r.id] || 0).label}</span>` : ""),
       `<button class="btn small" data-open="${r.id}">Buka</button>`];
   });
 
-  const filters = [["all", "Semua"], ["pending", "Pending"], ["done", "Done"], ["selisih", "Ada selisih"], ...(owner ? [["belum_lunas", "Belum lunas"]] : [])];
+  const filters = [["all", "Semua"], ["po", "PO (belum datang)"], ["pending", "Pending"], ["done", "Done"], ["selisih", "Ada selisih"], ...(owner ? [["dp", "Masih DP"], ["belum_lunas", "Belum lunas"]] : [])];
   const totals = { sj: 0, rc: 0, df: 0 };
   shown.forEach(({ x }) => { if (x) { totals.sj += x.qty_invoice; totals.rc += x.qty_received; totals.df += x.defect_qty || 0; } });
   $("#main").innerHTML = `
     <div class="row between mb">
       <div class="row">${seg(filters, stF, "data-filter")}${seg([["all", "Semua jenis"], ...Object.entries(KINDS).map(([k, v]) => [k, v.label])], kindF, "data-kind")}</div>
-      <div class="row">${pdfBtn()}<button class="btn dark" id="btn-new">+ Catat kedatangan</button></div>
+      <div class="row">${pdfBtn()}<button class="btn dark" id="btn-new">+ Catat PO / kedatangan</button></div>
     </div>
     <div class="row mb no-print">
       <label style="margin:0">Bulan <input type="month" id="rec-month" value="${month}"></label>
@@ -118,7 +128,7 @@ const itemCells = (it = {}, owner = false, lock = false) => {
 
 async function recForm(id) {
   const owner = isOwner(), isNew = id === "new";
-  let r = { receipt_date: today(), kind: "restock", brand: "", invoice_no: "", delivery_note_no: "", invoice_amount: 0, actual_amount: null, stock_posted: false, notes: "", pic: me.full_name || me.username || "" };
+  let r = { receipt_date: today(), stage: "datang", po_no: "", po_date: "", eta_date: "", kind: "restock", brand: "", invoice_no: "", delivery_note_no: "", invoice_amount: 0, actual_amount: null, stock_posted: false, notes: "", pic: me.full_name || me.username || "" };
   let items = [], docs = [], pays = [], accounts = [];
   if (!isNew) {
     const reqs = [
@@ -131,18 +141,23 @@ async function recForm(id) {
     [r, items, docs] = res;
     if (owner) { pays = res[3]; accounts = res[4]; }
   }
+  if (!r.stage) r.stage = "datang";
   const lock = !!r.stock_posted;           // setelah masuk stok, rincian dikunci
   const ITEM_COLS = itemCols(owner);
 
   const header = `<form id="rec-form">
     <div class="kind-pick">${Object.entries(KINDS).map(([k, v]) => `<label class="kp ${v.cls} ${r.kind === k ? "on" : ""}"><input type="radio" name="kind" value="${k}" ${r.kind === k ? "checked" : ""}><span><b>${v.label}</b><small>${v.hint}</small></span></label>`).join("")}</div>
+    <div class="kind-pick" id="stage-pick">${[["po", "PO", "Sudah dipesan, barang belum datang"], ["datang", "Sudah datang", "Barang sudah diterima"]].map(([k, t, d]) => `<label class="kp ${r.stage === k ? "on" : ""}"><input type="radio" name="stage" value="${k}" ${r.stage === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
     <div class="fgrid">
-      <label>Tanggal datang <input type="date" name="receipt_date" value="${r.receipt_date}" required></label>
-      <label>Brand <input name="brand" value="${esc(r.brand)}" required placeholder="Isi nama brand"></label>
+      <label class="po-only">No. PO <input name="po_no" value="${esc(r.po_no)}" placeholder="Isi nomor PO"></label>
+      <label class="po-only">Tanggal PO <input type="date" name="po_date" value="${r.po_date || ""}"></label>
+      <label class="po-only">Estimasi barang datang <input type="date" name="eta_date" value="${r.eta_date || ""}"></label>
+      <label><span id="lbl-date">Tanggal datang</span> <input type="date" name="receipt_date" value="${r.receipt_date}" required></label>
+      <label>Brand / merch band <input name="brand" value="${esc(r.brand)}" required placeholder="Isi nama brand atau merch band"></label>
       <label>PIC (penerima) <input name="pic" value="${esc(r.pic)}" placeholder="Isi nama penerima"></label>
       <label>No. invoice <input name="invoice_no" value="${esc(r.invoice_no)}" placeholder="Isi nomor invoice dari brand"></label>
       <label>No. surat jalan <input name="delivery_note_no" value="${esc(r.delivery_note_no)}" placeholder="Isi nomor surat jalan (opsional)"></label>
-      <label>Nilai menurut invoice (Rp) <input type="number" inputmode="decimal" name="invoice_amount" min="0" step="any" value="${r.invoice_amount ?? 0}" required></label>
+      <label>Nilai PO / invoice (Rp) <input type="number" inputmode="decimal" name="invoice_amount" min="0" step="any" value="${r.invoice_amount ?? 0}" required></label>
       ${owner ? `<label>Jatuh tempo pembayaran <input type="date" name="due_date" value="${r.due_date || ""}"></label>` : ""}
       <label>Nilai sebenarnya (Rp) <input type="number" inputmode="decimal" name="actual_amount" min="0" step="any" value="${r.actual_amount ?? ""}" placeholder="Kosong = sama dengan invoice"></label>
       <label class="full">Keterangan umum <textarea name="notes" rows="2" placeholder="Isi catatan bila ada">${esc(r.notes)}</textarea></label>
@@ -172,11 +187,13 @@ async function recForm(id) {
     </div><p class="muted small">Boleh dikosongkan dan diunggah nanti.</p>`);
 
   let stockCard = "";
-  if (!isNew) {
+  if (!isNew && r.stage === "po") {
+    stockCard = card("Status input sistem", "", `<div class="note"><span class="badge dash">PO</span> Barang belum datang. Saat barang tiba, ubah tahap di atas menjadi <b>Sudah datang</b>, isi qty diterima, simpan, lalu masukkan ke stok.</div>`);
+  } else if (!isNew) {
     const pcs = items.reduce((a, x) => a + Math.max(0, (x.qty_received || 0) - (x.defect_qty || 0)), 0);
     stockCard = card("Status input sistem", "Barang yang diterima (dikurangi defect) masuk ke stok, lalu bisa dijual di Kasir", r.stock_posted
       ? `<div class="row between"><div><span class="badge dark">Done</span> <span class="muted small">${r.stock_posted_at ? fmtDate(r.stock_posted_at.slice(0, 10)) : ""} · ${pcs} pcs masuk stok</span></div>
-          ${owner ? '<button class="btn danger" type="button" id="btn-unpost">Batalkan posting stok</button>' : ""}</div>`
+          ${isMgr() ? '<button class="btn danger" type="button" id="btn-unpost">Batalkan posting stok</button>' : ""}</div>`
       : `<div class="row between"><div class="small"><span class="badge dash">Pending</span> ${items.length ? `<b>${items.length}</b> baris, <b>${pcs}</b> pcs akan masuk stok. Barang yang belum ada di daftar dibuat otomatis.` : "Simpan rincian barang dulu."}<br><span class="muted">Pastikan rincian sudah benar dan sudah disimpan.</span></div>
           <button class="btn dark" type="button" id="btn-post" ${items.length && pcs ? "" : "disabled"}>Masukkan ke stok</button></div>`);
   }
@@ -185,21 +202,27 @@ async function recForm(id) {
   if (owner && !isNew) {
     const due = Calc.actualAmount(r), paidSum = pays.reduce((s, p) => s + Number(p.amount), 0), rest = due - paidSum;
     const accName = (aid) => (accounts.find((a) => a.id === aid) || {}).name || "-";
-    payCard = card("Pembayaran ke brand", "Boleh dicicil. Otomatis masuk Mutasi Kas & Bank dan mengurangi utang usaha",
+    const st = payStatus(due, paidSum);
+    const KIND_PAY = { dp: "DP", cicilan: "Cicilan", pelunasan: "Pelunasan" };
+    const proofOf = (p) => docs.filter((d) => d.payment_id === p.id);
+    payCard = card("Pembayaran ke brand / merch band", "DP atau cicilan boleh berkali-kali. Otomatis masuk Mutasi Kas & Bank dan tampil di Dashboard sebagai sisa pembayaran",
       `<div class="grid g3 mb">
-        ${stat("Tagihan (nilai aktual)", rp(due), "", "file")}${stat("Sudah dibayar", rp(paidSum), "", "cash")}${stat("Sisa utang", rp(rest), rest <= 0.5 ? "<b>Lunas</b>" : "Belum lunas", "wallet")}
+        ${stat("Total PO / tagihan", rp(due), `<span class="badge ${st.cls}">${st.label}</span>`, "file")}${stat("Sudah dibayar", rp(paidSum), due ? Math.round((paidSum / due) * 100) + "% dari total" : "", "cash")}${stat("Sisa pembayaran", rp(Math.max(rest, 0)), rest <= 0.5 ? "<b>Lunas</b>" : "Belum lunas", "wallet")}
       </div>
-      ${tbl([{ h: "Tanggal" }, { h: "Rekening" }, { h: "Jumlah", cls: "right" }, { h: "Catatan", cls: "wrap" }, { h: "" }],
-        pays.map((p) => [fmtDate(p.pay_date), esc(accName(p.account_id)), rp(p.amount), esc(p.note), `<button class="btn small danger" data-delpay="${p.id}">Hapus</button>`]),
+      ${tbl([{ h: "Tanggal" }, { h: "Jenis" }, { h: "Rekening" }, { h: "Jumlah", cls: "right" }, { h: "Bukti" }, { h: "Catatan", cls: "wrap" }, { h: "" }],
+        pays.map((p) => [fmtDate(p.pay_date), `<span class="badge ${p.pay_kind === "dp" ? "line" : "dark"}">${KIND_PAY[p.pay_kind] || "Cicilan"}</span>`, esc(accName(p.account_id)), rp(p.amount),
+          proofOf(p).length ? proofOf(p).map((d) => `<button class="btn small" data-view="${d.id}" type="button">Lihat</button>`).join(" ") : '<span class="muted small">Belum ada</span>',
+          esc(p.note), `<button class="btn small danger" data-delpay="${p.id}">Hapus</button>`]),
         { empty: "Belum ada pembayaran." })}
       <form id="pay-form" class="mt">
         <div class="fgrid">
+          <label>Jenis pembayaran <select name="pay_kind"><option value="dp" ${paidSum <= 0 && rest > 0 ? "selected" : ""}>DP</option><option value="cicilan" ${paidSum > 0 && rest > 0 ? "selected" : ""}>Cicilan</option><option value="pelunasan">Pelunasan</option></select></label>
           <label>Tanggal bayar <input type="date" name="pay_date" value="${today()}" required></label>
-          <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" value="${rest > 0 ? Math.round(rest) : ""}" required></label>
+          <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" value="${paidSum > 0 && rest > 0 ? Math.round(rest) : ""}" required placeholder="Isi jumlah yang dibayar"></label>
           <label>Dibayar dari rekening
             <select name="account_id" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.kind === "cash" ? "Kas" : "Bank"})</option>`).join("")}</select></label>
           <label>Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
-          <label class="full">Bukti transfer / bayar (opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
+          <label>Bukti transfer / bayar <input type="file" name="file" accept="image/*,application/pdf"></label>
         </div>
         <button class="btn dark" type="submit">Catat pembayaran</button>
       </form>`);
@@ -208,8 +231,8 @@ async function recForm(id) {
   $("#main").innerHTML = `
     <div class="row between mb"><button class="btn" id="btn-back">← Kembali ke daftar</button><div class="row">
       ${!isNew && owner ? '<button class="btn danger" id="btn-delrec">Hapus kedatangan</button>' : ""}
-      <button class="btn dark" id="btn-save">${isNew ? "Simpan kedatangan" : "Simpan perubahan"}</button></div></div>
-    ${card(isNew ? "Kedatangan baru" : "Data kedatangan", "", header)}
+      <button class="btn dark" id="btn-save">${isNew ? "Simpan" : "Simpan perubahan"}</button></div></div>
+    ${card(isNew ? "PO / kedatangan baru" : "Data PO / kedatangan", "", header)}
     ${card("Rincian barang", "Nama/kode produk × size × qty", itemsHtml)}
     ${docsCard}
     ${stockCard}${payCard}`;
@@ -256,6 +279,14 @@ async function recForm(id) {
   };
   $$('#rec-form [name="kind"]').forEach((i) => i.addEventListener("change", kindNote));
   kindNote();
+  const stageSync = () => {
+    const po = $('#rec-form [name="stage"]:checked').value === "po";
+    $$("#stage-pick .kp").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked));
+    $$("#rec-form .po-only").forEach((l) => l.classList.toggle("hidden", !po));
+    $("#lbl-date").textContent = po ? "Tanggal (isi tanggal PO atau perkiraan)" : "Tanggal datang";
+  };
+  $$('#rec-form [name="stage"]').forEach((i) => i.addEventListener("change", stageSync));
+  stageSync();
 
   $("#btn-post")?.addEventListener("click", () => {
     if (!confirm("Masukkan barang diterima (dikurangi defect) ke stok sistem? Pastikan rincian sudah benar.")) return;
@@ -274,7 +305,8 @@ async function recForm(id) {
       const f = new FormData(form);
       const actualRaw = f.get("actual_amount");
       const head = {
-        receipt_date: f.get("receipt_date"), kind: f.get("kind"), brand: f.get("brand").trim(), pic: f.get("pic").trim() || null,
+        receipt_date: f.get("receipt_date"), kind: f.get("kind"), stage: f.get("stage"),
+        po_no: f.get("po_no").trim() || null, po_date: f.get("po_date") || null, eta_date: f.get("eta_date") || null, brand: f.get("brand").trim(), pic: f.get("pic").trim() || null,
         invoice_no: f.get("invoice_no").trim() || null, delivery_note_no: f.get("delivery_note_no").trim() || null,
         invoice_amount: Number(f.get("invoice_amount") || 0), actual_amount: actualRaw === "" ? null : Number(actualRaw),
         notes: f.get("notes").trim() || null,
@@ -317,10 +349,10 @@ async function recForm(id) {
     e.preventDefault();
     safe(async () => {
       const f = new FormData(pf);
-      unwrap(await sb.from("receipt_payments").insert({ receipt_id: id, pay_date: f.get("pay_date"), amount: Number(f.get("amount")), account_id: f.get("account_id"), note: f.get("note").trim() || null }));
+      const pay = unwrap(await sb.from("receipt_payments").insert({ receipt_id: id, pay_date: f.get("pay_date"), pay_kind: f.get("pay_kind"), amount: Number(f.get("amount")), account_id: f.get("account_id"), note: f.get("note").trim() || null }).select().single());
       const file = f.get("file");
       if (file && file.size) {
-        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, note: null, file }); }
+        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, paymentId: pay.id, note: null, file }); }
         catch (err) { toast("Pembayaran tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("barang"); return; }
       }
       toast("Pembayaran dicatat");

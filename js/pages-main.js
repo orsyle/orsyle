@@ -52,12 +52,12 @@ async function driveCall(payload) {
   return j;
 }
 
-async function uploadDocument({ type, date, receiptId, trxId, note, file }) {
+async function uploadDocument({ type, date, receiptId, trxId, paymentId, note, file }) {
   if (!file || !file.size) throw new Error("Pilih file terlebih dahulu");
   if (file.size > MAX_FILE) throw new Error("Ukuran file maksimal 10 MB");
   file = await compressImage(file);
   const hash = await sha256Hex(file);
-  const base = { doc_type: type, doc_date: date, receipt_id: receiptId || null, trx_id: trxId || null, note: note || null, file_name: file.name, file_hash: hash, size_bytes: file.size };
+  const base = { doc_type: type, doc_date: date, receipt_id: receiptId || null, trx_id: trxId || null, payment_id: paymentId || null, note: note || null, file_name: file.name, file_hash: hash, size_bytes: file.size };
 
   // File yang sama persis sudah pernah diunggah -> pakai ulang, tidak unggah lagi
   const dup = unwrap(await sb.from("documents").select("file_path, drive_id, storage").eq("file_hash", hash).limit(1));
@@ -145,7 +145,7 @@ PAGES.dashboard = async function () {
     return { name: s.name, total: ts.length, done: ts.filter((x) => logs.some((l) => l.template_id === x.id)).length };
   });
   const totTasks = prog.reduce((s, p) => s + p.total, 0), totDone = prog.reduce((s, p) => s + p.done, 0);
-  const notInPos = receipts.filter((r) => !r.stock_posted);
+  const notInPos = receipts.filter((r) => !r.stock_posted && r.stage !== "po");
   const mismatch = receipts.filter(hasDiff);
 
   const checklistCard = card("Checklist hari ini", fmtDate(t), progressBlock(prog), {
@@ -227,7 +227,7 @@ PAGES.dashboard = async function () {
     { empty: "Semua barang datang sudah masuk ke stok." }
   );
   const tl = receipts.slice(0, 5).map((r) =>
-    `<li><b>${esc(r.brand)}${r.invoice_no ? " · " + esc(r.invoice_no) : ""}</b><span>${fmtDate(r.receipt_date)} · ${(KINDS[r.kind] || KINDS.restock).label} · ${r.received_qty} pcs · ${r.stock_posted ? "sudah" : "belum"} masuk stok</span></li>`
+    `<li><b>${esc(r.brand)}${r.invoice_no ? " · " + esc(r.invoice_no) : ""}</b><span>${fmtDate(r.receipt_date)} · ${(KINDS[r.kind] || KINDS.restock).label} · ${r.received_qty} pcs · ${r.stage === "po" ? "PO, belum datang" : (r.stock_posted ? "sudah" : "belum") + " masuk stok"}</span></li>`
   ).join("");
 
   const hour = new Date().getHours();
@@ -241,6 +241,8 @@ PAGES.dashboard = async function () {
       ${card("Barang datang terbaru", "5 kedatangan terakhir", tl ? `<ul class="tl">${tl}</ul>` : '<p class="muted small">Belum ada kedatangan.</p>')}
     </div>`;
 
+  if (isMgr()) bindApprovals();
+  if (isOwner()) bindPoCard();
   $$("[data-go]").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();

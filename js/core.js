@@ -67,6 +67,11 @@ function unwrap({ data, error }) {
 }
 
 const isOwner = () => !!me && me.role === "owner";
+const isSup = () => !!me && me.role === "supervisor";
+const isMgr = () => isOwner() || isSup();          // Owner atau Supervisor (operasional toko)
+const ROLE_LABEL = { owner: "Owner", supervisor: "Supervisor", staff: "Karyawan" };
+// daftar tim: Owner membaca tabel profil, Supervisor membaca view tanpa data gaji
+const teamRows = (cols) => (isOwner() ? sb.from("profiles").select(cols) : sb.from("team_basic").select(cols));
 const isPin = (v) => /^\d{6}$/.test(String(v));
 const PIN_RULE = "PIN harus 6 angka";
 const emailFor = (username) => `${String(username).trim().toLowerCase()}@${CONFIG.EMAIL_DOMAIN}`;
@@ -261,18 +266,18 @@ const NAV = [
   { key: "dashboard", label: "Dashboard", icon: "dashboard" },
   { key: "checklist", label: "Checklist Shift", icon: "check" },
   { key: "absensi", label: "Absensi", icon: "clock" },
+  { key: "jadwal", label: "Jadwal", icon: "calendar", mgr: true },
   { sec: "Toko" },
   { key: "kasir", label: "Kasir (POS)", icon: "cart" },
   { key: "penjualan", label: "Riwayat Penjualan", icon: "receipt" },
   { key: "daily", label: "Report Daily", icon: "calendar" },
   { key: "produk", label: "Barang & Stok", icon: "tag" },
   { key: "opname", label: "Stock Opname", icon: "clipboard" },
-  { key: "permintaan", label: "Permintaan", icon: "clipboard" },
   { key: "restock", label: "Saran Restock", icon: "alert" },
   { key: "retur", label: "Retur Brand", icon: "back" },
   { key: "pelanggan", label: "Pelanggan", icon: "users" },
-  { key: "barang", label: "Form Receiving", icon: "truck" },
-  { key: "analisa", label: "Analisa Produk", icon: "trend", owner: true },
+  { key: "barang", label: "PO & Receiving", icon: "truck" },
+  { key: "analisa", label: "Analisa Produk", icon: "trend", mgr: true },
   { sec: "Keuangan", owner: true },
   { key: "kas", label: "Kas & Bank", icon: "wallet", owner: true },
   { key: "cashflow", label: "Cashflow", icon: "swap", owner: true },
@@ -281,12 +286,10 @@ const NAV = [
   { key: "aset", label: "Aset & Penyusutan", icon: "building", owner: true },
   { sec: "Pengaturan", owner: true },
   { key: "karyawan", label: "Karyawan", icon: "users", owner: true },
-  { key: "jadwal", label: "Jadwal", icon: "calendar", owner: true },
   { key: "gaji", label: "Gaji", icon: "cash", owner: true },
   { key: "kpi", label: "KPI", icon: "trend", owner: true },
   { key: "shopify", label: "Shopify", icon: "store", owner: true },
   { key: "log", label: "Log Aktivitas", icon: "clipboard", owner: true },
-  { key: "cadangan", label: "Cadangan", icon: "file", owner: true },
   { key: "pengaturan", label: "Pengaturan", icon: "settings", owner: true },
 ];
 const BOTTOM_STAFF = ["kasir", "dashboard", "daily", "checklist"];
@@ -298,7 +301,7 @@ function buildNav() {
   const nav = $("#nav");
   nav.innerHTML = "";
   NAV.forEach((n) => {
-    if (n.owner && !isOwner()) return;
+    if ((n.owner && !isOwner()) || (n.mgr && !isMgr())) return;
     if (n.sec) {
       nav.insertAdjacentHTML("beforeend", `<div class="nav-sec">${esc(n.sec)}</div>`);
       return;
@@ -329,16 +332,25 @@ function closeDrawer() {
 
 function go(page) {
   const item = NAV.find((n) => n.key === page);
-  if (!item || !PAGES[page] || (item.owner && !isOwner())) page = "dashboard";
+  if (!item || !PAGES[page] || ((item.owner && !isOwner()) || (item.mgr && !isMgr()))) page = "dashboard";
   const def = NAV.find((n) => n.key === page);
   currentPage = page;
+  document.body.classList.toggle("kasir-mode", page === "kasir");   // mode kasir = layar fokus
   closeDrawer();
   $$("#nav [data-page], #bottom-nav [data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $("#page-title").textContent = def.label;
   $("#crumb").textContent = "Halaman / " + def.label;
   $("#main").innerHTML = '<p class="muted">Memuat...</p>';
   window.scrollTo({ top: 0 });
-  safe(() => PAGES[page]());
+  safe(async () => {
+    try { await PAGES[page](); }
+    finally {   // jaga-jaga: mode kasir selalu punya tombol keluar, walau halaman gagal dimuat
+      if (page === "kasir" && currentPage === "kasir" && !$("#kasir-exit")) {
+        $("#main").insertAdjacentHTML("afterbegin", '<div class="kasir-bar"><div><b>MODE KASIR</b></div><button class="btn" id="kasir-exit" type="button">Keluar mode kasir</button></div>');
+        $("#kasir-exit").addEventListener("click", () => go("dashboard"));
+      }
+    }
+  });
 }
 
 /* ---------- Ambil semua data pembukuan (untuk laporan & dashboard owner) ---------- */

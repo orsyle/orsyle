@@ -280,4 +280,12 @@ for (let n = 0; n < RUNS; n++) {
   eq(pm.counts.late, 2, "dua hari telat");
 }
 
+
+{ // PO belum datang tidak dihitung sebagai pembelian, DP tetap mengurangi utang (uang muka)
+  const data = { settings: { book_start_date: "2026-12-01", opening_inventory: 0, opening_payable: 0, opening_loan: 0 }, coa: [], transactions: [], transfers: [], accounts: [],
+    receipts: [{ id: "a", receipt_date: "2026-12-05", brand: "X", invoice_amount: 1000, stage: "po" }, { id: "b", receipt_date: "2026-12-06", brand: "Y", invoice_amount: 500, stage: "datang" }],
+    payments: [{ receipt_id: "a", pay_date: "2026-12-07", amount: 400, account_id: "k" }] };
+  eq(Calc.apAsOf(data, "2026-12-31"), 500 - 400, "utang = pembelian yang sudah datang - semua pembayaran");
+}
+
 console.log(`SEMUA TES LULUS (1 skenario manual + ${RUNS} skenario acak)`);

@@ -1,7 +1,7 @@
 /* =====================================================================
    FITUR TAMBAHAN v3.4 (semua sederhana, semua data bisa diunduh sebagai PDF)
    Hutang Brand · Analisa Produk · Saran Restock · Retur Brand · Pelanggan
-   Target Penjualan · Log Aktivitas · Cadangan
+   Target Penjualan · Log Aktivitas
    ===================================================================== */
 
 /* ---------- PDF: membuka dialog cetak, pilih "Simpan sebagai PDF" ---------- */
@@ -60,9 +60,9 @@ PAGES.hutang = async function () {
     </div>
     <div class="row between mb"><span class="muted small">Isi tanggal jatuh tempo di kolom paling kanan. Bayar lewat Form Receiving → buka kedatangannya.</span>${pdfBtn()}</div>
     ${card("Tagihan belum lunas", "Yang paling mendesak di atas", tbl(
-      [{ h: "Brand" }, { h: "Invoice" }, { h: "Tagihan", cls: "right" }, { h: "Dibayar", cls: "right" }, { h: "Sisa", cls: "right" }, { h: "Status" }, { h: "Jatuh tempo" }, { h: "" }],
-      list.map((x) => [`<b>${esc(x.r.brand)}</b>`, esc(x.r.invoice_no) || "-", { h: rp(x.due), c: "right" }, { h: rp(x.paid), c: "right" }, { h: `<b>${rp(x.rest)}</b>`, c: "right" },
-        st(x)[1] <= 1 ? `<span class="badge dark">${st(x)[0]}</span>` : `<span class="badge line">${st(x)[0]}</span>`,
+      [{ h: "Brand / merch" }, { h: "PO / Invoice" }, { h: "Tahap" }, { h: "Tagihan", cls: "right" }, { h: "Dibayar", cls: "right" }, { h: "Sisa", cls: "right" }, { h: "Pembayaran" }, { h: "Jatuh tempo" }, { h: "" }],
+      list.map((x) => [`<b>${esc(x.r.brand)}</b>`, esc(x.r.po_no || x.r.invoice_no) || "-", x.r.stage === "po" ? '<span class="badge line">PO</span>' : '<span class="badge dark">Datang</span>', { h: rp(x.due), c: "right" }, { h: rp(x.paid), c: "right" }, { h: `<b>${rp(x.rest)}</b>`, c: "right" },
+        `<span class="badge ${payStatus(x.due, x.paid).cls}">${payStatus(x.due, x.paid).label}</span>` + (st(x)[1] <= 1 ? ` <span class="badge dark">${st(x)[0]}</span>` : ""),
         `<input type="date" data-due="${x.r.id}" value="${x.r.due_date || ""}" style="margin:0;min-width:140px">`,
         `<button class="btn small" data-open="${x.r.id}">Buka</button>`]), { empty: "Tidak ada hutang. Semua sudah lunas." }))}
     <div class="mt"></div>
@@ -276,134 +276,114 @@ PAGES.log = async function () {
   $("#btn-pdf").addEventListener("click", () => printDoc("Log Aktivitas", fmtDate(today()), cols, rows.map(line)));
 };
 
-/* =====================================================================
-   CADANGAN (Owner)
-   ===================================================================== */
-const BACKUP_TABLES = ["settings", "coa", "cash_accounts", "transactions", "transfers", "assets", "inventory_snapshots", "items", "item_costs", "stock_movements", "sales", "sale_items", "sale_payments", "goods_receipts", "goods_receipt_items", "receipt_payments", "documents", "shifts", "attendance", "work_schedule", "payroll_entries", "kpis", "kpi_results", "customers", "brand_returns", "shift_reports", "stock_opnames", "stock_opname_lines", "sales_targets"];
-PAGES.cadangan = async function () {
-  const month = state.bkMonth || today().slice(0, 7);
-  const a = month + "-01", b = monthEnd(a);
-  $("#main").innerHTML = `
-    ${card("Unduh data sebagai PDF", "Simpan sebagai arsip atau kirim ke akuntan. Pilih bulan untuk data yang berjenis bulanan", `
-      <div class="row mb"><label style="margin:0">Bulan <input type="month" id="bk-month" value="${month}"></label></div>
-      <div class="row"><button class="btn" data-bk="stok">Stok barang</button><button class="btn" data-bk="jual">Penjualan bulan ini</button><button class="btn" data-bk="kas">Kas & Bank bulan ini</button><button class="btn" data-bk="rec">Form Receiving bulan ini</button><button class="btn" data-bk="absen">Absensi bulan ini</button></div>`)}
-    <div class="mt"></div>
-    ${card("Cadangan lengkap", "Satu file berisi semua data (format teknis .json, bukan untuk dibaca). Simpan sebagai cadangan; untuk memulihkan, minta bantuan teknis", `<button class="btn dark" id="bk-json">Unduh cadangan lengkap</button> <span class="muted small" id="bk-out"></span>`)}`;
-  $("#bk-month").addEventListener("change", (e) => { state.bkMonth = e.target.value || month; go("cadangan"); });
-  const run = {
-    async stok() {
-      const it = await fetchAll(() => sb.from("items").select("*").order("brand").order("name"));
-      printDoc("Stok Barang", "Per " + fmtDate(today()), [{ h: "Brand" }, { h: "Barang" }, { h: "Warna" }, { h: "Size" }, { h: "Stok", cls: "right" }, { h: "Harga jual", cls: "right" }], it.filter((i) => i.active).map((i) => [i.brand || "-", i.name, i.color || "-", i.size || "-", i.qty_on_hand, rp(i.sell_price)]));
-    },
-    async jual() {
-      const s = await fetchAll(() => sb.from("sales").select("*").gte("sale_date", a).lte("sale_date", b).order("sold_at"));
-      const ok = s.filter((x) => x.status === "done");
-      printDoc("Penjualan " + monthLabel(month), `${ok.length} transaksi`, [{ h: "No" }, { h: "Tanggal" }, { h: "Kasir" }, { h: "Pelanggan" }, { h: "Status" }, { h: "Total", cls: "right" }],
-        [...s.map((x) => [x.sale_no, fmtDate(x.sale_date), x.cashier_name || "-", x.customer || "-", x.status === "void" ? "Batal" : "Selesai", rp(x.total)]), { total: true, cells: ["TOTAL (tanpa yang batal)", "", "", "", "", rp(ok.reduce((q, x) => q + Number(x.total), 0))] }]);
-    },
-    async kas() {
-      const [t, coa, acc] = await Promise.all([fetchAll(() => sb.from("transactions").select("*").gte("trx_date", a).lte("trx_date", b).order("trx_date")), sb.from("coa").select("code, name").then(unwrap), sb.from("cash_accounts").select("id, name").then(unwrap)]);
-      const cn = Object.fromEntries(coa.map((c) => [c.code, c.name])), an = Object.fromEntries(acc.map((c) => [c.id, c.name]));
-      const inn = t.filter((x) => x.direction === "in").reduce((q, x) => q + Number(x.amount), 0), out = t.filter((x) => x.direction === "out").reduce((q, x) => q + Number(x.amount), 0);
-      printDoc("Kas & Bank " + monthLabel(month), "", [{ h: "Tanggal" }, { h: "Akun" }, { h: "Rekening" }, { h: "Keterangan" }, { h: "Masuk", cls: "right" }, { h: "Keluar", cls: "right" }],
-        [...t.map((x) => [fmtDate(x.trx_date), cn[x.coa_code] || x.coa_code, an[x.account_id] || "-", x.description || "", x.direction === "in" ? rp(x.amount) : "", x.direction === "out" ? rp(x.amount) : ""]), { total: true, cells: ["TOTAL", "", "", "", rp(inn), rp(out)] }]);
-    },
-    async rec() {
-      const [r, it] = await Promise.all([fetchAll(() => sb.from("goods_receipts").select("*").gte("receipt_date", a).lte("receipt_date", b).order("receipt_date")), fetchAll(() => sb.from("goods_receipt_items").select("*"))]);
-      const rows = [];
-      r.forEach((x) => it.filter((i) => i.receipt_id === x.id).forEach((i) => rows.push([fmtDate(x.receipt_date), x.brand, i.item_name, i.category || "-", i.size || "-", (KINDS[x.kind] || {}).label, i.qty_invoice, i.qty_received, i.qty_received - i.qty_invoice, i.defect_qty || 0, x.pic || "-", x.invoice_no || "-", x.stock_posted ? "Done" : "Pending"])));
-      printDoc("Form Receiving " + monthLabel(month), "", ["Tanggal", "Brand", "Nama/Kode Produk", "Kategori", "Size", "Jenis", "Qty SJ", "Qty Diterima", "Selisih", "Defect", "PIC", "Invoice", "Status"].map((h) => ({ h })), rows);
-    },
-    async absen() {
-      const [pp, at, sc, settings] = await Promise.all([sb.from("profiles").select("*").eq("active", true).then(unwrap), fetchAll(() => sb.from("attendance").select("*").gte("work_date", a).lte("work_date", b)), sb.from("work_schedule").select("*").gte("work_date", a).lte("work_date", b).then(unwrap), sb.from("settings").select("*").eq("id", 1).single().then(unwrap)]);
-      printDoc("Absensi " + monthLabel(month), "", [{ h: "Karyawan" }, { h: "Tepat waktu", cls: "right" }, { h: "Telat", cls: "right" }, { h: "Tidak masuk", cls: "right" }, { h: "Menit telat", cls: "right" }, { h: "Potongan telat", cls: "right" }],
-        pp.map((p) => { const d = Calc.attendanceDays(p, month, at, today(), settings, sc); const c = (s) => d.filter((x) => x.status === s).length; return [p.full_name || p.username, c("ontime"), c("late"), c("absent"), d.reduce((q, x) => q + x.late, 0), rp(d.reduce((q, x) => q + x.fee, 0))]; }), { landscape: false });
-    },
-  };
-  $$("[data-bk]").forEach((bt) => bt.addEventListener("click", () => safe(() => run[bt.dataset.bk]())));
-  $("#bk-json").addEventListener("click", () => safe(async () => {
-    const out = {}, o = $("#bk-out");
-    for (const t of BACKUP_TABLES) { o.textContent = "Mengambil " + t + "..."; try { out[t] = await fetchAll(() => sb.from(t).select("*")); } catch (e) { out[t] = { error: e.message }; } }
-    const blob = new Blob([JSON.stringify({ app: "Orsyle System", at: new Date().toISOString(), data: out })], { type: "application/json" });
-    const el = document.createElement("a"); el.href = URL.createObjectURL(blob); el.download = `cadangan-orsyle-${today()}.json`; el.click();
-    o.textContent = "Selesai."; toast("Cadangan diunduh");
-  }));
-};
-
 /* ---------- pengingat & target di Dashboard ---------- */
 /* =====================================================================
-   PERMINTAAN KARYAWAN (karyawan mengajukan, Owner menyetujui / menolak)
+   PERSETUJUAN OWNER
+   Karyawan mengisi seperti biasa di halaman terkait (Barang & Stok, Riwayat Penjualan),
+   tetapi perubahannya baru berlaku setelah Owner menyetujui di Dashboard.
    ===================================================================== */
-const REQ_KIND = { stok: "Koreksi stok", harga: "Ubah harga jual", batal: "Batalkan penjualan", lainnya: "Lainnya" };
-const REQ_ST = { pending: ["Menunggu", "line"], approved: ["Disetujui", "dark"], rejected: ["Ditolak", "dash"] };
-PAGES.permintaan = async function () {
-  const tab = state.reqTab || "pending";
-  const [items, sales, reqs] = await Promise.all([
-    fetchAll(() => sb.from("items").select("id, name, color, size, brand, qty_on_hand, sell_price").eq("active", true).order("name")),
-    sb.from("sales").select("id, sale_no, total, sale_date").eq("status", "done").eq("channel", "toko").order("sold_at", { ascending: false }).limit(100).then(unwrap),
-    sb.from("requests").select("*").order("created_at", { ascending: false }).limit(200).then(unwrap),
-  ]);
-  const itemTxt = (i) => `${itemLabel(i)}${i.brand ? " · " + i.brand : ""} (stok ${i.qty_on_hand})`;
-  const saleTxt = (x) => `${x.sale_no} · ${fmtDate(x.sale_date)} · ${rp(x.total)}`;
-  const list = reqs.filter((r) => (tab === "pending" ? r.status === "pending" : r.status !== "pending"));
-  const nPending = reqs.filter((r) => r.status === "pending").length;
-  $("#main").innerHTML = `
-    ${card("Buat permintaan", isOwner() ? "Owner bisa langsung mengubah di menu terkait. Form ini untuk karyawan" : "Isi permintaan, lalu tunggu Owner menyetujui. Perubahan baru berlaku setelah disetujui", `
-      <form id="rq-form"><div class="fgrid">
-        <label>Jenis permintaan <select name="kind" id="rq-kind">${Object.entries(REQ_KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
-        <label class="rq rq-stok rq-harga">Barang <input name="item" list="rq-items" placeholder="Isi lalu pilih nama barang" autocomplete="off"></label>
-        <label class="rq rq-stok">Stok yang seharusnya <input type="number" inputmode="numeric" name="new_qty" min="0" step="1" placeholder="Isi jumlah stok yang benar"></label>
-        <label class="rq rq-harga">Harga jual baru (Rp) <input type="number" inputmode="decimal" name="new_price" min="0" step="any" placeholder="Isi harga baru"></label>
-        <label class="rq rq-batal">Penjualan <input name="sale" list="rq-sales" placeholder="Isi lalu pilih nomor penjualan" autocomplete="off"></label>
-        <label class="full">Alasan / keterangan <input name="note" placeholder="Isi alasan atau penjelasan"></label>
-      </div>
-      <datalist id="rq-items">${items.map((i) => `<option value="${esc(itemTxt(i))}">`).join("")}</datalist>
-      <datalist id="rq-sales">${sales.map((x) => `<option value="${esc(saleTxt(x))}">`).join("")}</datalist>
-      <button class="btn dark" type="submit">Kirim permintaan</button></form>`)}
-    <div class="row between mt mb">${seg([["pending", `Menunggu (${nPending})`], ["done", "Riwayat"]], tab, "data-rt")}</div>
-    ${card(tab === "pending" ? "Menunggu keputusan" : "Riwayat permintaan", "", tbl(
-      [{ h: "Waktu" }, { h: "Dari" }, { h: "Permintaan", cls: "wrap" }, { h: "Alasan", cls: "wrap" }, { h: "Status" }, { h: "" }],
-      list.map((r) => {
-        const [lb, cl] = REQ_ST[r.status];
-        const act = r.status === "pending"
-          ? (isOwner() ? `<div class="row"><button class="btn small dark" data-ok="${r.id}">Setujui</button><button class="btn small" data-no="${r.id}">Tolak</button></div>` : `<button class="btn small" data-cancel="${r.id}">Batalkan</button>`)
-          : (r.decided_name ? `<span class="muted small">${esc(r.decided_name)}${r.decision_note ? ": " + esc(r.decision_note) : ""}</span>` : "");
-        return [`${fmtDate(r.created_at.slice(0, 10))} ${fmtTime(r.created_at)}`, esc(r.created_name || "-"), `<b>${esc(REQ_KIND[r.kind])}</b><div class="muted small">${esc(r.summary || "")}</div>`, esc(r.note) || "-", `<span class="badge ${cl}">${lb}</span>`, act];
-      }), { empty: tab === "pending" ? "Tidak ada permintaan yang menunggu." : "Belum ada riwayat." }))}`;
-  const kindSel = $("#rq-kind"), syncKind = () => $$("#rq-form .rq").forEach((l) => l.classList.toggle("hidden", !l.classList.contains("rq-" + kindSel.value)));
-  kindSel.addEventListener("change", syncKind); syncKind();
-  bindSeg("reqTab", () => go("permintaan"), "data-rt");
-  $("#rq-form").addEventListener("submit", (e) => { e.preventDefault(); safe(async () => {
-    const f = new FormData(e.target), kind = f.get("kind");
-    const it = items.find((i) => itemTxt(i) === f.get("item")), sl = sales.find((x) => saleTxt(x) === f.get("sale"));
-    if ((kind === "stok" || kind === "harga") && !it) throw new Error("Pilih barang dari daftar yang muncul saat mengetik");
-    if (kind === "batal" && !sl) throw new Error("Pilih nomor penjualan dari daftar yang muncul saat mengetik");
-    unwrap(await sb.rpc("request_create", { p_kind: kind, p_item: it ? it.id : null, p_sale: sl ? sl.id : null,
-      p_new_qty: kind === "stok" && f.get("new_qty") !== "" ? Number(f.get("new_qty")) : null, p_new_price: kind === "harga" && f.get("new_price") !== "" ? Number(f.get("new_price")) : null, p_note: f.get("note") }));
-    toast("Permintaan terkirim"); go("permintaan");
-  }); });
+const REQ_KIND = { stok: "Koreksi stok", harga: "Ubah harga", batal: "Batalkan penjualan", barang: "Barang baru", lainnya: "Lainnya" };
+async function submitRequest(promise, msg = "Diajukan, menunggu persetujuan Owner") { unwrap(await promise); toast(msg); }
+function askStock(it) {
+  openModal(`Ajukan koreksi stok: ${it.name}`, `<p class="muted small">${esc(itemLabel(it))}. Stok sistem saat ini <b>${it.qty_on_hand}</b>. Perubahan baru berlaku setelah Owner menyetujui.</p>
+    <div class="fgrid"><label>Stok yang seharusnya <input name="qty" type="number" inputmode="numeric" min="0" step="1" required placeholder="Isi jumlah stok yang benar"></label>
+    <label>Alasan <input name="note" required placeholder="Isi alasan koreksi"></label></div>`, async (f) => {
+    await submitRequest(sb.rpc("request_create", { p_kind: "stok", p_item: it.id, p_sale: null, p_new_qty: Number(f.get("qty")), p_new_price: null, p_note: f.get("note") }));
+  }, "Ajukan");
+}
+function askPrice(it) {
+  openModal(`Ajukan ubah harga: ${it.name}`, `<p class="muted small">${esc(itemLabel(it))}. Harga sekarang <b>${rp(it.sell_price)}</b>. Perubahan baru berlaku setelah Owner menyetujui.</p>
+    <div class="fgrid"><label>Harga jual baru (Rp) <input name="price" type="number" inputmode="decimal" min="0" step="any" required placeholder="Isi harga baru"></label>
+    <label>Alasan <input name="note" placeholder="Isi alasan perubahan harga"></label></div>`, async (f) => {
+    await submitRequest(sb.rpc("request_create", { p_kind: "harga", p_item: it.id, p_sale: null, p_new_qty: null, p_new_price: Number(f.get("price")), p_note: f.get("note") }));
+  }, "Ajukan");
+}
+function askNewItem() {
+  openModal("Ajukan barang baru", `<p class="muted small">Barang baru muncul di kasir setelah Owner menyetujui.</p>
+    <div class="fgrid">
+      <label class="full">Nama barang <input name="name" required placeholder="Isi nama barang"></label>
+      <label>Brand <input name="brand" placeholder="Isi brand"></label>
+      <label>Kategori <input name="category" placeholder="Isi kategori"></label>
+      <label>Warna <input name="color" placeholder="Isi warna"></label>
+      <label>Size (pisahkan koma) <input name="sizes" placeholder="Isi size, pisahkan dengan koma"></label>
+      <label>Harga jual (Rp) <input name="price" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
+      <label>Stok awal (tiap size) <input name="stock" type="number" inputmode="numeric" min="0" step="1" placeholder="Isi jumlah stok"></label>
+      <label class="full">Keterangan <input name="note" placeholder="Isi keterangan tambahan"></label></div>`, async (f) => {
+    await submitRequest(sb.rpc("request_item_new", { p_name: f.get("name"), p_brand: f.get("brand"), p_category: f.get("category"), p_color: f.get("color"), p_sizes: f.get("sizes"),
+      p_price: Number(f.get("price") || 0), p_stock: Math.round(Number(f.get("stock") || 0)), p_note: f.get("note") }));
+  }, "Ajukan");
+}
+function askVoid(sale) {
+  openModal(`Ajukan pembatalan ${sale.sale_no}`, `<p class="muted small">Pembatalan baru dijalankan setelah Owner menyetujui.</p>
+    <label>Alasan <input name="note" required placeholder="Isi alasan pembatalan"></label>`, async (f) => {
+    await submitRequest(sb.rpc("request_create", { p_kind: "batal", p_item: null, p_sale: sale.id, p_new_qty: null, p_new_price: null, p_note: f.get("note") }));
+  }, "Ajukan");
+}
+// kartu di Dashboard Owner
+async function approvalsCard() {
+  const rows = unwrap(await sb.from("requests").select("*").eq("status", "pending").order("created_at"));
+  if (!rows.length) return "";
+  return card(`Menunggu persetujuan Anda (${rows.length})`, "Diajukan karyawan. Setujui agar langsung dijalankan", tbl(
+    [{ h: "Waktu" }, { h: "Dari" }, { h: "Pengajuan", cls: "wrap" }, { h: "Alasan", cls: "wrap" }, { h: "" }],
+    rows.map((r) => [`${fmtDate(r.created_at.slice(0, 10))} ${fmtTime(r.created_at)}`, esc(r.created_name || "-"), `<b>${esc(REQ_KIND[r.kind] || r.kind)}</b><div class="muted small">${esc(r.summary || "")}</div>`, esc(r.note) || "-",
+      `<div class="row"><button class="btn small dark" data-ok="${r.id}" type="button">Setujui</button><button class="btn small" data-no="${r.id}" type="button">Tolak</button></div>`])), {}) + '<div class="mb"></div>';
+}
+function bindApprovals() {
   $$("[data-ok]").forEach((b) => b.addEventListener("click", () => safe(async () => {
     if (!confirm("Setujui? Perubahan langsung dijalankan.")) return;
-    unwrap(await sb.rpc("request_decide", { p_id: b.dataset.ok, p_approve: true, p_note: null })); toast("Disetujui dan dijalankan"); go("permintaan");
+    unwrap(await sb.rpc("request_decide", { p_id: b.dataset.ok, p_approve: true, p_note: null })); toast("Disetujui dan dijalankan"); go("dashboard");
   })));
   $$("[data-no]").forEach((b) => b.addEventListener("click", () => safe(async () => {
     const n = prompt("Alasan menolak (boleh dikosongkan):", "");
     if (n === null) return;
-    unwrap(await sb.rpc("request_decide", { p_id: b.dataset.no, p_approve: false, p_note: n })); toast("Ditolak"); go("permintaan");
+    unwrap(await sb.rpc("request_decide", { p_id: b.dataset.no, p_approve: false, p_note: n })); toast("Ditolak"); go("dashboard");
   })));
-  $$("[data-cancel]").forEach((b) => b.addEventListener("click", () => safe(async () => {
-    if (!confirm("Batalkan permintaan ini?")) return;
-    unwrap(await sb.from("requests").delete().eq("id", b.dataset.cancel)); go("permintaan");
-  })));
-};
+}
+
+// Dashboard Owner: sisa pembayaran PO / tagihan per brand & merch band
+async function poPayCard() {
+  const [receipts, pays, docs] = await Promise.all([
+    fetchAll(() => sb.from("goods_receipts").select("*").order("receipt_date")),
+    fetchAll(() => sb.from("receipt_payments").select("id, receipt_id, amount, pay_kind")),
+    sb.from("documents").select("id, receipt_id, payment_id, file_path").eq("doc_type", "bukti_bayar").then(unwrap),
+  ]);
+  const paid = {}, proof = {};
+  pays.forEach((p) => (paid[p.receipt_id] = (paid[p.receipt_id] || 0) + Number(p.amount)));
+  docs.forEach((d) => ((proof[d.receipt_id] = proof[d.receipt_id] || []).push(d)));
+  const list = receipts.map((r) => { const due = Calc.actualAmount(r), pd = paid[r.id] || 0; return { r, due, pd, rest: due - pd }; })
+    .filter((x) => x.due > 0.5 && x.rest > 0.5)
+    .sort((a, b) => String(a.r.due_date || "9").localeCompare(String(b.r.due_date || "9")) || b.rest - a.rest);
+  const byBrand = {};
+  list.forEach((x) => { const b = byBrand[x.r.brand] || (byBrand[x.r.brand] = { rest: 0, n: 0 }); b.rest += x.rest; b.n++; });
+  const total = list.reduce((a, x) => a + x.rest, 0), nDp = list.filter((x) => payStatus(x.due, x.pd).key === "dp").length, nNone = list.length - nDp;
+  const t = today();
+  const body = list.length ? `
+    <div class="chips mb">${Object.entries(byBrand).sort((a, b) => b[1].rest - a[1].rest).map(([b, v]) => `<span class="badge dark" style="padding:6px 10px;font-size:13px">${esc(b)} · ${rp(v.rest)}</span>`).join(" ")}</div>
+    ${tbl([{ h: "Brand / merch band" }, { h: "PO / Invoice" }, { h: "Tahap" }, { h: "Total", cls: "right" }, { h: "Sudah dibayar", cls: "right" }, { h: "Sisa", cls: "right" }, { h: "Status" }, { h: "Bukti" }, { h: "Jatuh tempo" }, { h: "" }],
+      list.slice(0, 30).map((x) => { const ps = payStatus(x.due, x.pd), pf = proof[x.r.id] || [];
+        return [`<b>${esc(x.r.brand)}</b>`, esc(x.r.po_no || x.r.invoice_no) || "-", x.r.stage === "po" ? '<span class="badge line">PO</span>' : '<span class="badge dark">Datang</span>',
+          { h: rp(x.due), c: "right" }, { h: rp(x.pd), c: "right" }, { h: `<b>${rp(x.rest)}</b>`, c: "right" }, `<span class="badge ${ps.cls}">${ps.label}</span>`,
+          pf.length ? `<button class="btn small" data-proof="${pf[pf.length - 1].file_path}" type="button">Lihat (${pf.length})</button>` : '<span class="muted small">Belum ada</span>',
+          x.r.due_date ? `<span class="${x.r.due_date < t ? "badge dark" : ""}">${fmtDate(x.r.due_date)}</span>` : "-",
+          `<button class="btn small" data-poopen="${x.r.id}" type="button">Buka</button>`]; }), {})}` : '<p class="muted small">Semua PO dan tagihan brand sudah lunas.</p>';
+  return `<div class="grid g3 mb">
+      ${stat("Total sisa pembayaran", rp(total), `${list.length} PO / tagihan`, "wallet")}
+      ${stat("Masih DP / sebagian", String(nDp), "Sudah dibayar sebagian", "cash")}
+      ${stat("Belum dibayar sama sekali", String(nNone), "Belum ada DP", "alert")}
+    </div>` + card("Sisa pembayaran ke brand / merch band", "PO dan tagihan yang belum lunas, lengkap dengan bukti pembayarannya", body, { footer: `<a href="#" data-go="barang" data-filter="belum_lunas">Kelola PO & pembayaran</a>` }) + '<div class="mb"></div>';
+}
+function bindPoCard() {
+  $$("[data-proof]").forEach((b) => b.addEventListener("click", () => safe(() => viewDocument(b.dataset.proof))));
+  $$("[data-poopen]").forEach((b) => b.addEventListener("click", () => { state.recView = b.dataset.poopen; go("barang"); }));
+}
 
 async function dashExtras() {
   let out = "";
   try {
     out += await targetHtml(today().slice(0, 7));
+    if (isMgr()) out += await approvalsCard();
     if (isOwner()) {
-      const rq = await sb.from("requests").select("id", { count: "exact", head: true }).eq("status", "pending");
-      if (rq.count) out += `<div class="note" style="border-color:#111"><b>${rq.count} permintaan karyawan</b> menunggu persetujuan. Buka menu <b>Permintaan</b>.</div>`;
+      out += await poPayCard();
       const t = today(), soon = Calc.addDays(t, 7);
       const rec = unwrap(await sb.from("goods_receipts").select("*").not("due_date", "is", null).lte("due_date", soon));
       if (rec.length) {

@@ -92,7 +92,7 @@ PAGES.produk = async function () {
     </div>
     <div class="card">
       <div class="card-h"><div><h3>Daftar barang</h3><span class="sub">Stok berubah otomatis dari barang datang, penjualan, dan opname</span></div>
-        ${owner ? '<div class="row"><button class="btn small" id="btn-import" type="button">Impor CSV</button><button class="btn dark small" id="btn-add" type="button">+ Tambah barang</button></div>' : ""}</div>
+        ${owner ? '<div class="row"><button class="btn small" id="btn-import" type="button">Impor CSV</button><button class="btn dark small" id="btn-add" type="button">+ Tambah barang</button></div>' : isSup() ? '<div class="row"><button class="btn dark small" id="btn-add" type="button">+ Tambah barang</button></div>' : '<div class="row"><button class="btn dark small" id="btn-ask-new" type="button">+ Ajukan barang baru</button></div>'}</div>
       <div class="card-b">
         <div class="row mb">
           <input id="p-q" type="search" placeholder="Cari nama, brand, warna, ukuran" value="${esc(F.q)}" style="flex:1;min-width:200px;margin:0">
@@ -128,12 +128,14 @@ PAGES.produk = async function () {
         { h: Number(it.sell_price) > 0 ? rp(it.sell_price) : '<span class="badge dash">Kosong</span>', c: "right" },
         ...(owner ? [{ h: costs[it.id] != null ? rp(costs[it.id]) : "-", c: "right" }] : []),
         { h: `<span class="${it.qty_on_hand <= 0 ? "neg" : ""}">${it.qty_on_hand}</span>${it.is_low ? ' <span class="badge line">menipis</span>' : ""}`, c: "right" },
-        `<div class="row"><button class="btn small" data-card="${it.id}" type="button">Kartu stok</button>${owner ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button><button class="btn small danger" data-delitem="${it.id}" type="button">Hapus</button>` : ""}</div>`,
+        `<div class="row"><button class="btn small" data-card="${it.id}" type="button">Kartu stok</button>${owner ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button><button class="btn small danger" data-delitem="${it.id}" type="button">Hapus</button>` : isSup() ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button>` : `<button class="btn small" data-askstock="${it.id}" type="button">Ajukan stok</button><button class="btn small" data-askprice="${it.id}" type="button">Ajukan harga</button>`}</div>`,
       ]), { empty: "Tidak ada barang yang cocok." }) +
       (more ? '<div class="row mt"><button class="btn" id="p-more" type="button">Tampilkan lebih banyak</button></div>' : "");
     $("#p-more")?.addEventListener("click", () => { F.limit += 50; safe(loadList); });
     $$("[data-card]", $("#p-list")).forEach((b) => b.addEventListener("click", () => safe(() => stockCard(shown.find((r) => r.id === b.dataset.card)))));
     $$("[data-edit]", $("#p-list")).forEach((b) => b.addEventListener("click", () => safe(() => itemForm(shown.find((r) => r.id === b.dataset.edit), costs[b.dataset.edit]))));
+    $$("[data-askstock]", $("#p-list")).forEach((b) => b.addEventListener("click", () => askStock(shown.find((r) => r.id === b.dataset.askstock))));
+    $$("[data-askprice]", $("#p-list")).forEach((b) => b.addEventListener("click", () => askPrice(shown.find((r) => r.id === b.dataset.askprice))));
     $$("[data-delitem]", $("#p-list")).forEach((b) => b.addEventListener("click", () => safe(() => deleteItem(shown.find((r) => r.id === b.dataset.delitem)))));
   }
 
@@ -141,6 +143,7 @@ PAGES.produk = async function () {
   $("#p-q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { F.q = e.target.value; F.limit = 50; safe(loadList); }, 250); });
   $("#p-f").addEventListener("change", (e) => { F.filter = e.target.value; F.limit = 50; safe(loadList); });
   $("#btn-add")?.addEventListener("click", () => itemForm(null));
+  $("#btn-ask-new")?.addEventListener("click", askNewItem);
   $("#btn-import")?.addEventListener("click", importDialog);
   await loadList();
 };
@@ -156,17 +159,17 @@ async function stockCard(it) {
       [{ h: "Tanggal" }, { h: "Jenis" }, { h: "Qty", cls: "right" }, { h: "Catatan", cls: "wrap" }],
       mv.map((m) => [fmtDate(m.move_date), esc(MOVE_LABEL[m.kind] || m.kind), { h: `<b>${m.qty > 0 ? "+" : ""}${m.qty}</b>`, c: "right" }, esc(m.note || "")]),
       { empty: "Belum ada pergerakan stok." })}</div>
-    ${isOwner() ? `<hr class="sep"><h4>Koreksi manual</h4>
+    ${isMgr() ? `<hr class="sep"><h4>Koreksi manual</h4>
       <div class="fgrid"><label>Tambah / kurang (mis. -2 atau 5) <input name="adj" type="text" inputmode="numeric" placeholder="0"></label>
       <label>Alasan <input name="note" placeholder="Isi alasan penyesuaian"></label></div>` : ""}`,
     async (f) => {
-      if (!isOwner()) return;
+      if (!isMgr()) return;
       const n = parseInt(String(f.get("adj") || "").replace(/[^0-9-]/g, ""), 10);
       if (!n) return;
       unwrap(await sb.from("stock_movements").insert({ item_id: it.id, qty: n, kind: "adjust", note: f.get("note") || "Koreksi manual" }));
       toast("Stok dikoreksi");
       go("produk");
-    }, isOwner() ? "Simpan koreksi" : "Tutup");
+    }, isMgr() ? "Simpan koreksi" : "Tutup");
 }
 
 /* ---------- Tambah / ubah barang ---------- */
@@ -182,6 +185,33 @@ async function deleteItem(it) {
   go("produk");
 }
 
+/* ---------- Foto barang: dikompres otomatis (maks 720 px, JPEG, sekitar 40-100 KB) ---------- */
+async function compressPhoto(file) {
+  const bmp = await createImageBitmap(file);
+  let k = Math.min(1, 720 / Math.max(bmp.width, bmp.height)), q = 0.8, blob = null;
+  for (let i = 0; i < 6; i++) {
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+    blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", q));
+    if (!blob || blob.size <= 110 * 1024) break;
+    if (q > 0.55) q -= 0.1; else k *= 0.85;
+  }
+  if (!blob) throw new Error("Foto tidak bisa diproses. Coba foto lain");
+  return blob;
+}
+async function uploadItemPhoto(file) {
+  if (!/^image\//.test(file.type)) throw new Error("File foto harus berupa gambar");
+  const blob = await compressPhoto(file);
+  const path = `p/${crypto.randomUUID()}.jpg`;
+  const up = await sb.storage.from("product-photos").upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" });
+  if (up.error) throw new Error("Foto gagal diunggah: " + up.error.message);
+  return { path, kb: Math.round(blob.size / 1024) };
+}
+const photoUrl = (p) => (p ? sb.storage.from("product-photos").getPublicUrl(p).data.publicUrl : null);
+
 async function itemForm(it, cost) {
   const isNew = !it;
   it = it || { name: "", brand: "", category: "", color: "", size: "", sell_price: "", min_stock: 0, active: true };
@@ -190,6 +220,7 @@ async function itemForm(it, cost) {
     <datalist id="dl-brand">${brands.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
     <div class="fgrid">
       <label class="full">Nama barang <input name="name" required value="${esc(it.name)}" placeholder="Isi nama barang"></label>
+      <label class="full">Foto barang (otomatis dikompres, berlaku untuk semua size) ${it.photo_path ? `<img class="ph-prev" src="${photoUrl(it.photo_path)}" alt="">` : ""}<input type="file" name="photo" accept="image/*"></label>
       <label>Brand <input name="brand" list="dl-brand" value="${esc(it.brand || "")}"></label>
       <label>Kategori <input name="category" value="${esc(it.category || "")}" placeholder="Isi kategori"></label>
       <label>Warna <input name="color" value="${esc(it.color || "")}"></label>
@@ -197,14 +228,14 @@ async function itemForm(it, cost) {
         ? '<label>Ukuran (pisahkan koma) <input name="sizes" placeholder="Isi size, pisahkan dengan koma"></label>'
         : `<label>Ukuran <input name="size" value="${esc(it.size || "")}"></label>`}
       <label>Harga jual (Rp) <input name="sell_price" type="text" inputmode="numeric" value="${it.sell_price ? Math.round(it.sell_price) : ""}"></label>
-      <label>Harga modal (Rp) <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>
+      ${isOwner() ? `<label>Harga modal (Rp) <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>` : ""}
       <label>Batas stok menipis <input name="min_stock" type="text" inputmode="numeric" value="${it.min_stock || 0}"></label>
       ${isNew
         ? '<label>Stok awal (tiap ukuran) <input name="stock" type="text" inputmode="numeric" placeholder="0"></label>'
         : ""}
       ${isNew ? "" : `<label class="check full"><input type="checkbox" name="active" ${it.active ? "checked" : ""}> Barang aktif (tampil di kasir)</label>`}
     </div>
-    ${isNew ? "" : '<hr class="sep"><button type="button" class="btn danger" id="it-del">Hapus barang ini</button>'}
+    ${isNew || !isOwner() ? "" : '<hr class="sep"><button type="button" class="btn danger" id="it-del">Hapus barang ini</button>'}
     `,
     async (f) => {
       const base = {
@@ -220,6 +251,8 @@ async function itemForm(it, cost) {
         const r = await sb.from("items").insert(rowsIn).select("id");
         if (r.error) throw new Error(dupMsg(r.error));
         const ids = r.data.map((x) => x.id);
+        const ph = f.get("photo");
+        if (ph && ph.size) { const up = await uploadItemPhoto(ph); unwrap(await sb.from("items").update({ photo_path: up.path }).in("id", ids)); }
         if (c != null) unwrap(await sb.from("item_costs").insert(ids.map((id) => ({ item_id: id, cost: c }))));
         const st = numIn(f.get("stock"));
         if (st) unwrap(await sb.from("stock_movements").insert(ids.map((id) => ({ item_id: id, qty: Math.round(st), kind: "opening", note: "Stok awal" }))));
@@ -228,11 +261,21 @@ async function itemForm(it, cost) {
         const r = await sb.from("items").update({ ...base, size: f.get("size").trim() || null, active: f.get("active") === "on" }).eq("id", it.id);
         if (r.error) throw new Error(dupMsg(r.error));
         if (c != null) unwrap(await sb.from("item_costs").upsert({ item_id: it.id, cost: c, updated_at: new Date().toISOString() }));
+        const ph = f.get("photo");
+        if (ph && ph.size) {
+          const up = await uploadItemPhoto(ph);
+          // semua size dari barang yang sama (nama + brand + warna) memakai foto yang sama
+          let gq = sb.from("items").update({ photo_path: up.path }).eq("name", it.name);
+          gq = it.brand ? gq.eq("brand", it.brand) : gq.is("brand", null);
+          gq = it.color ? gq.eq("color", it.color) : gq.is("color", null);
+          unwrap(await gq);
+          unwrap(await sb.from("items").update({ photo_path: up.path }).eq("id", it.id));
+        }
         toast("Barang disimpan");
       }
       go("produk");
     });
-  if (!isNew) $("#it-del").addEventListener("click", () => { closeModal(); safe(() => deleteItem(it)); });
+  if (!isNew && isOwner()) $("#it-del").addEventListener("click", () => { closeModal(); safe(() => deleteItem(it)); });
 }
 
 /* ---------- Impor CSV ---------- */
@@ -335,7 +378,7 @@ async function opnameDetail(id) {
       <div><button class="btn small" id="op-back" type="button">&larr; Semua sesi</button></div>
       <div class="row">
         <button class="btn small" id="op-csv" type="button">Unduh CSV</button>
-        ${owner && !final ? '<button class="btn danger small" id="op-del" type="button">Hapus sesi</button><button class="btn dark small" id="op-fin" type="button">Finalisasi</button>' : ""}
+        ${owner && !final ? '<button class="btn danger small" id="op-del" type="button">Hapus sesi</button>' : ""}${isMgr() && !final ? '<button class="btn dark small" id="op-fin" type="button">Finalisasi</button>' : ""}
       </div>
     </div>
     <h2 style="margin:0 0 2px">${esc(o.name)} ${final ? '<span class="badge dark">Final</span>' : '<span class="badge dash">Sedang dihitung</span>'}</h2>

@@ -6,7 +6,7 @@
    CHECKLIST SHIFT
    ===================================================================== */
 PAGES.checklist = async function () {
-  const owner = isOwner();
+  const owner = isMgr();
   const date = owner ? state.chkDate || today() : today();
 
   const [shifts, tpls, logs, att] = await Promise.all([
@@ -149,7 +149,7 @@ PAGES.checklist = async function () {
    ABSENSI (berbasis shift)
    ===================================================================== */
 PAGES.absensi = async function () {
-  const owner = isOwner();
+  const owner = isOwner(), mgr = isMgr();
   const m = state.attMonth || today().slice(0, 7);
   const from = monthStart(m + "-01"), to = monthEnd(m + "-01");
 
@@ -164,7 +164,7 @@ PAGES.absensi = async function () {
   const plan = resolveShift(me, today(), sched, activeShifts);
 
   const names = {};
-  if (owner) unwrap(await sb.from("profiles").select("id, full_name, username")).forEach((p) => (names[p.id] = p.full_name || p.username));
+  if (mgr) unwrap(await teamRows("id, full_name, username")).forEach((p) => (names[p.id] = p.full_name || p.username));
   else names[me.id] = me.full_name || me.username;
 
   const guess = plan.shift || pickShift(activeShifts, new Date());
@@ -183,8 +183,8 @@ PAGES.absensi = async function () {
 
   let summary = "";
   {
-    const settings = unwrap(await sb.from("settings").select("*").eq("id", 1).single());
-    const people = owner ? unwrap(await sb.from("profiles").select("*").eq("active", true).order("created_at")) : [me];
+    const settings = unwrap(await sb.from("pay_settings").select("*").eq("id", 1).single());
+    const people = mgr ? unwrap(await teamRows("*").eq("active", true).order("created_at")) : [me];
     const daysBy = {};
     people.forEach((p) => (daysBy[p.id] = Calc.attendanceDays(p, m, rows, today(), settings, sched)));
     const mine = [];
@@ -195,7 +195,7 @@ PAGES.absensi = async function () {
     }
     summary = card("Jadwal saya (14 hari ke depan)", "Libur dan full shift diatur Owner", tbl([{ h: "Tanggal" }, { h: "Jadwal" }], mine)) + '<div class="mt"></div>' + card("Rekap bulanan " + monthLabel(m), "Hijau = tepat waktu · kuning = telat · merah = tidak masuk", attGridHtml(people, daysBy, m));
   }
-  if (owner) {
+  if (mgr) {
     const agg = {};
     rows.forEach((r) => {
       const a = (agg[r.user_id] = agg[r.user_id] || { days: 0, late: 0, lateDays: 0, early: 0 });
@@ -208,14 +208,14 @@ PAGES.absensi = async function () {
       { empty: "Belum ada data." }));
   }
 
-  const cols = [{ h: "Tanggal" }, ...(owner ? [{ h: "Karyawan" }] : []), { h: "Shift" }, { h: "Masuk" }, { h: "Pulang" }, { h: "Terlambat" }, { h: "Pulang cepat" }, { h: "Durasi" }, ...(owner ? [{ h: "" }] : [])];
+  const cols = [{ h: "Tanggal" }, ...(mgr ? [{ h: "Karyawan" }] : []), { h: "Shift" }, { h: "Masuk" }, { h: "Pulang" }, { h: "Terlambat" }, { h: "Pulang cepat" }, { h: "Durasi" }, ...(owner ? [{ h: "" }] : [])];
   const recap = tbl(cols, rows.map((r) => {
     let dur = "-";
     if (r.check_in && r.check_out) {
       const mins = Math.round((new Date(r.check_out) - new Date(r.check_in)) / 60000);
       dur = `${Math.floor(mins / 60)} j ${mins % 60} m`;
     }
-    return [fmtDate(r.work_date), ...(owner ? [esc(names[r.user_id] || "-")] : []),
+    return [fmtDate(r.work_date), ...(mgr ? [esc(names[r.user_id] || "-")] : []),
       `${esc(r.shift_name) || "-"}${r.shift_start ? `<div class="muted small">${hhmm(r.shift_start)}–${hhmm(r.shift_end)}</div>` : ""}`,
       fmtTime(r.check_in), fmtTime(r.check_out),
       r.late_minutes ? `<span class="badge dark">${r.late_minutes} mnt</span>` : '<span class="badge">Tepat</span>',
@@ -241,7 +241,7 @@ PAGES.absensi = async function () {
   $("#main").innerHTML = `
     <div class="row between mb"><span></span><label style="margin:0">Bulan <input type="month" id="f-month" value="${m}"></label></div>
     ${today_}${summary}
-    ${card(owner ? "Rekap absensi semua karyawan" : "Rekap absensi saya", "", recap)}
+    ${card(mgr ? "Rekap absensi semua karyawan" : "Rekap absensi saya", "", recap)}
     ${shiftCard}`;
 
   $("#f-month").addEventListener("change", (e) => { state.attMonth = e.target.value || today().slice(0, 7); go("absensi"); });
@@ -317,7 +317,7 @@ PAGES.karyawan = async function () {
       return [
         `${esc(p.full_name)}${self ? ' <span class="badge">Anda</span>' : ""}`,
         esc(p.username),
-        `<select data-role="${p.id}" ${self ? "disabled" : ""} style="margin:0;min-width:96px"><option value="staff" ${p.role === "staff" ? "selected" : ""}>Staff</option><option value="owner" ${p.role === "owner" ? "selected" : ""}>Owner</option></select>`,
+        `<select data-role="${p.id}" ${self ? "disabled" : ""} style="margin:0;min-width:96px"><option value="staff" ${p.role === "staff" ? "selected" : ""}>Karyawan</option><option value="supervisor" ${p.role === "supervisor" ? "selected" : ""}>Supervisor</option><option value="owner" ${p.role === "owner" ? "selected" : ""}>Owner</option></select>`,
         `<input type="checkbox" data-active="${p.id}" ${p.active ? "checked" : ""} ${self ? "disabled" : ""}>`,
         `<div class="row"><button class="btn small" data-rename="${p.id}">Ubah nama</button><button class="btn small" data-reset="${p.id}">Reset PIN</button>${self ? "" : `<button class="btn small danger" data-deluser="${p.id}">Hapus</button>`}</div>`,
       ];
@@ -329,7 +329,7 @@ PAGES.karyawan = async function () {
       <label>Nama lengkap <input name="full_name" required placeholder="Isi nama lengkap"></label>
       <label>Username <input name="username" required pattern="[a-z0-9._\\-]{3,30}" autocapitalize="none" autocomplete="off" placeholder="Isi username (huruf kecil/angka)" title="3-30 karakter: huruf kecil, angka, titik, strip"></label>
       <label>PIN awal (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" placeholder="Isi PIN 6 angka" title="PIN harus 6 angka"></label>
-      <label>Peran <select name="role"><option value="staff">Staff (kasir, stok, absen, checklist, barang datang)</option><option value="owner">Owner (akses penuh)</option></select></label>
+      <label>Peran <select name="role"><option value="staff">Karyawan (kasir, stok, absen, checklist, barang datang; perubahan butuh persetujuan)</option><option value="supervisor">Supervisor (operasional toko: setujui pengajuan, ubah stok, jadwal, opname; tanpa keuangan dan gaji)</option><option value="owner">Owner (akses penuh)</option></select></label>
     </div>
     <button class="btn dark" type="submit">+ Buat akun</button>
     <p class="muted small">Karyawan login memakai username dan PIN 6 angka ini, tanpa email. Berikan keduanya ke karyawan; mereka bisa mengganti PIN sendiri lewat ikon kunci di pojok kanan atas. Hindari PIN mudah ditebak seperti 123456 atau 000000.</p>

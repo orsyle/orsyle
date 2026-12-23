@@ -174,7 +174,7 @@ const Calc = (() => {
   function apAsOf(data, asOf) {
     const st = startOf(data);
     const raw = rawByCoa(data, st, asOf);
-    const purchases = sum((data.receipts || []).filter((r) => inRange(r.receipt_date, st, asOf)).map(actualAmount));
+    const purchases = sum((data.receipts || []).filter((r) => r.stage !== "po" && inRange(r.receipt_date, st, asOf)).map(actualAmount));
     const paid = sum((data.payments || []).filter((p) => inRange(p.pay_date, st, asOf)).map((p) => num(p.amount)));
     return num(data.settings.opening_payable) + purchases + rawVal(raw, "2-1100") - paid;
   }
@@ -203,7 +203,7 @@ const Calc = (() => {
     const invBegin = invAt(data, addDays(from, -1));
     const invEnd = invAt(data, to);
     const invEndFilled = (data.snapshots || []).some((s) => inRange(s.period_end, from, to));
-    const purchases = sum((data.receipts || []).filter((r) => inRange(r.receipt_date, from, to)).map(actualAmount));
+    const purchases = sum((data.receipts || []).filter((r) => r.stage !== "po" && inRange(r.receipt_date, from, to)).map(actualAmount));
     const freightLines = linesOf(["cogs"], -1);
     const freight = sum(freightLines.map((l) => l.value));
     const cogs = invBegin + purchases + freight - invEnd;

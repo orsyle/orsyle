@@ -10,7 +10,7 @@ PAGES.jadwal = async function () {
   const month = state.schMonth || today().slice(0, 7);
   const first = month + "-01", last = monthEnd(first);
   const [people, shifts, sched] = await Promise.all([
-    sb.from("profiles").select("*").eq("active", true).order("created_at"),
+    teamRows("*").eq("active", true).order("created_at"),
     sb.from("shifts").select("*").order("start_time"),
     sb.from("work_schedule").select("*").gte("work_date", first).lte("work_date", last),
   ]).then((r) => r.map(unwrap));
@@ -54,7 +54,7 @@ PAGES.jadwal = async function () {
     }
     for (const p of people) {
       const o = $(`[data-off="${p.id}"]`).value, f = $(`[data-full="${p.id}"]`).value;
-      unwrap(await sb.from("profiles").update({ off_days: o === "" ? [] : [Number(o)], full_days: f === "" ? [] : [Number(f)] }).eq("id", p.id));
+      unwrap(await sb.rpc("set_weekly_pattern", { p_user: p.id, p_off: o === "" ? [] : [Number(o)], p_full: f === "" ? [] : [Number(f)] }));
     }
     toast("Pola tersimpan"); go("jadwal");
   }));

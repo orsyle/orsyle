@@ -1,4 +1,4 @@
-# Orsyle System v3.5 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.9 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -59,7 +59,6 @@ Setelah update, jalankan lagi `supabase/schema.sql` di SQL Editor (aman diulang)
 - **Target penjualan**: diisi di halaman KPI, progresnya tampil di Dashboard.
 - **Pembukuan penjualan online** (halaman Shopify): satu klik memasukkan penjualan Shopify ke Kas per tanggal. Jika pesanan dibatalkan setelah dibukukan, koreksi manual.
 - **Log Aktivitas** (Owner): siapa mengubah apa dan kapan.
-- **Cadangan** (Owner): unduh data penting sebagai PDF dan cadangan semua data (file .json).
 - **Data dikirim sebagai PDF, bukan Excel**: tombol "PDF" di tiap halaman membuka jendela cetak; pilih tujuan **Simpan sebagai PDF** (kertas A4, landscape).
 
 ## C4. Perubahan v3.5
@@ -75,6 +74,51 @@ Setelah update: jalankan lagi `supabase/schema.sql` (aman diulang), upload ulang
   - Catatan: pengiriman stok ke Shopify berjalan dari browser yang sedang terbuka. Jika tidak ada yang membuka aplikasi, stok baru terkirim saat aplikasi dibuka lagi.
 - **Permintaan** (semua orang): karyawan mengajukan *koreksi stok*, *ubah harga jual*, *batalkan penjualan*, atau *lainnya*. Owner melihat daftar menunggu (juga muncul di Dashboard) lalu **Setujui** (perubahan langsung dijalankan dan tercatat di Log Aktivitas) atau **Tolak** (dengan alasan). Karyawan bisa membatalkan permintaannya selama belum diputuskan.
 - Fitur **Tutup Buku** dibuang.
+
+## C5. Perubahan v3.6
+Setelah update: jalankan lagi `supabase/schema.sql` (wajib, ada view baru `pay_settings`), lalu upload ulang semua file ke GitHub.
+
+- **Perbaikan error Dashboard dan Absensi akun karyawan**: penyebabnya karyawan tidak boleh membaca tabel `settings` (berisi data keuangan), padahal dua halaman itu butuh aturan potongan telat. Sekarang dibaca lewat view `pay_settings` yang hanya berisi aturan telat.
+- **Menu Permintaan dihapus.** Karyawan mengisi langsung di halaman biasa, tetapi perubahannya menunggu persetujuan Owner:
+  - Barang & Stok: tombol **Ajukan stok**, **Ajukan harga**, **+ Ajukan barang baru**.
+  - Riwayat Penjualan → buka struk → **Ajukan pembatalan**.
+  - Owner melihat kartu **Menunggu persetujuan Anda** di Dashboard, lalu Setujui (langsung dijalankan, tercatat di Log Aktivitas) atau Tolak.
+- **Gaji karyawan** tampil langsung di Dashboard mereka (gaji bersih bulan ini, rincian harian, potongan telat, KPI, kotak absensi).
+- Menu **Cadangan** dihapus. Unduhan PDF tetap ada di tiap halaman.
+
+## C6. PO ke brand / merch band (v3.7)
+Setelah update: jalankan lagi `supabase/schema.sql`, lalu upload ulang semua file ke GitHub.
+
+- Menu **PO & Receiving** (dulu Form Receiving): pilih tahap **PO** (sudah dipesan, barang belum datang) atau **Sudah datang**. PO punya No. PO, tanggal PO, dan estimasi datang. Saat barang tiba, buka lagi PO-nya, ubah tahap ke Sudah datang, isi qty diterima, lalu masukkan ke stok. Tidak perlu input dua kali.
+- **Pembayaran** (Owner, di dalam PO yang sama): pilih jenis **DP / Cicilan / Pelunasan**, rekening, jumlah, dan unggah **bukti per pembayaran**. Status otomatis: Belum bayar, DP / sebagian, atau Lunas.
+- **Dashboard Owner**: kartu **Sisa pembayaran ke brand / merch band** berisi total sisa, ringkasan per brand, dan tabel PO / tagihan yang belum lunas (total, sudah dibayar, sisa, status, tombol Lihat bukti, jatuh tempo, tombol Buka).
+- Daftar PO & Receiving punya filter **PO (belum datang)** dan **Masih DP**. Halaman Hutang Brand ikut menampilkan tahap dan status pembayaran.
+- Pembukuan: PO yang belum datang tidak dihitung sebagai pembelian/persediaan; DP tetap tercatat sebagai uang keluar dan mengurangi utang usaha (bisa terlihat negatif = uang muka) sampai barang datang.
+
+## C7. Peran Supervisor (v3.8)
+Setelah update: jalankan lagi `supabase/schema.sql`, upload ulang semua file ke GitHub. Atur peran di menu **Karyawan** (pilihan Karyawan / Supervisor / Owner), atau saat membuat akun baru.
+
+**Supervisor** adalah pengelola operasional toko, tanpa akses keuangan dan gaji:
+
+| | Karyawan | Supervisor | Owner |
+|---|---|---|---|
+| Kasir, absen, checklist, input PO & Receiving | ya | ya | ya |
+| Ubah stok, harga, dan data barang | mengajukan, menunggu persetujuan | langsung | langsung |
+| Setujui atau tolak pengajuan karyawan (kartu di Dashboard) | tidak | ya | ya |
+| Batalkan penjualan, finalisasi opname, batalkan posting stok | mengajukan | langsung | langsung |
+| Jadwal tim, rekap absensi tim, Report Daily (tab Dashboard), Analisa Produk | tidak | ya | ya |
+| Harga modal, nilai persediaan, impor CSV, hapus barang | tidak | tidak | ya |
+| Kas, laporan keuangan, hutang dan pembayaran PO, aset, gaji, KPI, Shopify, log, pengaturan, kelola akun | tidak | tidak | ya |
+
+Supervisor tetap melihat gajinya sendiri di Dashboard, dan tidak bisa membaca data gaji orang lain. Batas ini dijaga di database (bukan hanya disembunyikan di tampilan).
+
+## C8. Mode Kasir dan foto barang (v3.9)
+Setelah update: jalankan lagi `supabase/schema.sql` (membuat kolom foto dan tempat penyimpanan foto `product-photos`), upload ulang semua file ke GitHub.
+
+- **Mode Kasir**: saat membuka menu Kasir, layar hanya berisi kasir (menu samping, header, dan menu bawah disembunyikan). Untuk membuka halaman lain tekan **Keluar mode kasir**. Masuk lagi lewat menu Kasir: keranjang tetap ada, tidak ada langkah shift atau absen yang diulang.
+- **Foto barang**: di Barang & Stok, tombol **Ubah** (atau **Tambah barang**) punya isian **Foto barang**. Foto otomatis dikecilkan (maks 720 px, JPEG, sekitar 40-110 KB; foto 12 MB dari kamera menjadi sekitar 100 KB) sebelum diunggah. Satu foto berlaku untuk semua size barang yang sama (nama + brand + warna). Yang bisa mengunggah: Owner dan Supervisor.
+- **Tampilan Kasir**: satu barang = satu kartu berfoto (nama, brand, warna, harga, stok total). Ketuk kartu untuk melihat size: yang tersedia ditulis **Stock : n**, yang habis berwarna abu-abu, garis putus-putus, dan tidak bisa dipilih.
+- Foto disimpan di Supabase Storage (bucket publik `product-photos`, tautan foto bisa dibuka siapa pun yang tahu alamatnya). Jangan unggah foto yang bersifat rahasia.
 
 ## D. Masalah umum
 

@@ -212,9 +212,9 @@ async function boot() {
 
   $("#user-label").textContent = me.full_name || me.username;
   $("#sb-user").textContent = me.full_name || me.username;
-  $("#sb-role").textContent = me.role === "owner" ? "Owner" : "Staff";
+  $("#sb-role").textContent = ROLE_LABEL[me.role] || "Karyawan";
   buildNav();
-  if (!isOwner() && currentPage === "dashboard") currentPage = "kasir";   // karyawan langsung ke kasir
+  if (!isMgr() && currentPage === "dashboard") currentPage = "kasir";   // karyawan langsung ke kasir
   show("view-app");
   go(currentPage);
   loadCustomers();

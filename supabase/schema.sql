@@ -14,7 +14,7 @@ create table if not exists public.profiles (
   id          uuid primary key references auth.users(id) on delete cascade,
   username    text unique not null,
   full_name   text,
-  role        text not null default 'staff' check (role in ('owner', 'staff')),
+  role        text not null default 'staff' check (role in ('owner', 'supervisor', 'staff')),
   active      boolean not null default false,
   created_at  timestamptz not null default now()
 );
@@ -404,6 +404,12 @@ returns boolean language sql security definer stable set search_path = public as
   select exists (select 1 from public.profiles where id = auth.uid() and role = 'owner' and active);
 $$;
 
+-- Owner atau Supervisor (pengelola operasional toko, tanpa akses keuangan & gaji)
+create or replace function public.is_manager()
+returns boolean language sql security definer stable set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role in ('owner', 'supervisor') and active);
+$$;
+
 create or replace function public.is_active()
 returns boolean language sql security definer stable set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and active);
@@ -484,7 +490,7 @@ begin
     raise exception 'Username 3-30 karakter: huruf kecil, angka, titik, strip';
   end if;
   if length(coalesce(p_password, '')) < 6 then raise exception 'Password minimal 6 karakter'; end if;
-  if p_role not in ('owner', 'staff') then raise exception 'Peran tidak valid'; end if;
+  if p_role not in ('owner', 'supervisor', 'staff') then raise exception 'Peran tidak valid'; end if;
   if exists (select 1 from auth.users where email = mail)
      or exists (select 1 from public.profiles where username = uname) then
     raise exception 'Username sudah dipakai';
@@ -555,7 +561,7 @@ create trigger trg_stock_apply after insert or delete on public.stock_movements
 create or replace function public.opname_line_guard()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if not public.is_owner() then
+  if not public.is_manager() then
     new.system_qty := old.system_qty;
     new.item_id    := old.item_id;
     new.opname_id  := old.opname_id;
@@ -678,7 +684,7 @@ language plpgsql security definer set search_path = public as $$
 declare
   s public.sales; v_day date := public.today_local(); v_ret text; r record;
 begin
-  if not public.is_owner() then raise exception 'Hanya Owner yang boleh membatalkan penjualan'; end if;
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor yang boleh membatalkan penjualan'; end if;
   select * into s from public.sales where id = p_sale for update;
   if not found then raise exception 'Penjualan tidak ditemukan'; end if;
   if s.status = 'void' then raise exception 'Penjualan ini sudah dibatalkan'; end if;
@@ -752,7 +758,7 @@ create or replace function public.unpost_receipt_stock(p_receipt uuid)
 returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.is_owner() then raise exception 'Hanya Owner yang boleh membatalkan posting stok'; end if;
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor yang boleh membatalkan posting stok'; end if;
   delete from public.stock_movements where ref_type = 'receipt' and ref_id = p_receipt;
   update public.goods_receipts set stock_posted = false, stock_posted_at = null where id = p_receipt;
 end;
@@ -870,7 +876,7 @@ declare
   o public.stock_opnames; l record; v_cur integer; v_target integer; v_delta integer;
   v_vq integer := 0; v_vv numeric := 0; v_cost numeric;
 begin
-  if not public.is_owner() then raise exception 'Hanya Owner yang boleh memfinalisasi opname'; end if;
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor yang boleh memfinalisasi opname'; end if;
   select * into o from public.stock_opnames where id = p_id for update;
   if not found then raise exception 'Opname tidak ditemukan'; end if;
   if o.status = 'final' then raise exception 'Opname ini sudah final'; end if;
@@ -1137,15 +1143,15 @@ create policy "shifts_write_owner" on public.shifts
 -- attendance
 drop policy if exists "att_select" on public.attendance;
 create policy "att_select" on public.attendance
-  for select to authenticated using (user_id = auth.uid() or public.is_owner());
+  for select to authenticated using (user_id = auth.uid() or public.is_manager());
 drop policy if exists "att_insert" on public.attendance;
 create policy "att_insert" on public.attendance
   for insert to authenticated with check (public.is_active() and user_id = auth.uid());
 drop policy if exists "att_update" on public.attendance;
 create policy "att_update" on public.attendance
   for update to authenticated
-  using (user_id = auth.uid() or public.is_owner())
-  with check (user_id = auth.uid() or public.is_owner());
+  using (user_id = auth.uid() or public.is_manager())
+  with check (user_id = auth.uid() or public.is_manager());
 drop policy if exists "att_delete_owner" on public.attendance;
 create policy "att_delete_owner" on public.attendance
   for delete to authenticated using (public.is_owner());
@@ -1156,7 +1162,7 @@ create policy "chk_tpl_select" on public.checklist_templates
   for select to authenticated using (public.is_active());
 drop policy if exists "chk_tpl_write_owner" on public.checklist_templates;
 create policy "chk_tpl_write_owner" on public.checklist_templates
-  for all to authenticated using (public.is_owner()) with check (public.is_owner());
+  for all to authenticated using (public.is_manager()) with check (public.is_manager());
 
 drop policy if exists "chk_log_select" on public.checklist_logs;
 create policy "chk_log_select" on public.checklist_logs
@@ -1197,7 +1203,7 @@ drop policy if exists "items_select" on public.items;
 create policy "items_select" on public.items for select to authenticated using (public.is_active());
 drop policy if exists "items_write_owner" on public.items;
 create policy "items_write_owner" on public.items for all to authenticated
-  using (public.is_owner()) with check (public.is_owner());
+  using (public.is_manager()) with check (public.is_manager());
 
 -- harga modal: hanya Owner
 drop policy if exists "costs_owner" on public.item_costs;
@@ -1209,7 +1215,7 @@ drop policy if exists "mv_select" on public.stock_movements;
 create policy "mv_select" on public.stock_movements for select to authenticated using (public.is_active());
 drop policy if exists "mv_insert_owner" on public.stock_movements;
 create policy "mv_insert_owner" on public.stock_movements for insert to authenticated
-  with check (public.is_owner() and kind in ('adjust', 'opening'));
+  with check (public.is_manager() and kind in ('adjust', 'opening'));
 
 -- pengaturan kasir
 drop policy if exists "possettings_select" on public.pos_settings;
@@ -1236,7 +1242,7 @@ drop policy if exists "opname_select" on public.stock_opnames;
 create policy "opname_select" on public.stock_opnames for select to authenticated using (public.is_active());
 drop policy if exists "opname_write_owner" on public.stock_opnames;
 create policy "opname_write_owner" on public.stock_opnames for update to authenticated
-  using (public.is_owner()) with check (public.is_owner());
+  using (public.is_manager()) with check (public.is_manager());
 drop policy if exists "opname_delete_owner" on public.stock_opnames;
 create policy "opname_delete_owner" on public.stock_opnames for delete to authenticated using (public.is_owner());
 
@@ -1695,7 +1701,7 @@ alter table public.work_schedule enable row level security;
 drop policy if exists "sched_select" on public.work_schedule;
 create policy "sched_select" on public.work_schedule for select to authenticated using (public.is_active());
 drop policy if exists "sched_write_owner" on public.work_schedule;
-create policy "sched_write_owner" on public.work_schedule for all to authenticated using (public.is_owner()) with check (public.is_owner());
+create policy "sched_write_owner" on public.work_schedule for all to authenticated using (public.is_manager()) with check (public.is_manager());
 grant select, insert, update, delete on public.work_schedule to authenticated;
 
 alter table public.goods_receipts      add column if not exists pic text;
@@ -1711,6 +1717,7 @@ begin
   if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
   select * into r from public.goods_receipts where id = p_receipt for update;
   if not found then raise exception 'Kedatangan tidak ditemukan'; end if;
+  if r.stage = 'po' then raise exception 'Barang belum datang. Ubah tahap menjadi Sudah datang dulu'; end if;
   if r.stock_posted then raise exception 'Kedatangan ini sudah dimasukkan ke stok'; end if;
 
   for l in select * from public.goods_receipt_items where receipt_id = p_receipt and qty_received - defect_qty > 0 order by sort loop
@@ -1927,7 +1934,7 @@ create table if not exists public.requests (
 create index if not exists idx_req_status on public.requests (status, created_at desc);
 alter table public.requests enable row level security;
 drop policy if exists "req_select" on public.requests;
-create policy "req_select" on public.requests for select to authenticated using (public.is_owner() or (public.is_active() and created_by = auth.uid()));
+create policy "req_select" on public.requests for select to authenticated using (public.is_manager() or (public.is_active() and created_by = auth.uid()));
 drop policy if exists "req_delete" on public.requests;
 create policy "req_delete" on public.requests for delete to authenticated using (public.is_owner() or (created_by = auth.uid() and status = 'pending'));
 grant select, delete on public.requests to authenticated;
@@ -1972,7 +1979,7 @@ create or replace function public.request_decide(p_id uuid, p_approve boolean, p
 returns void language plpgsql security definer set search_path = public as $$
 declare r public.requests; it public.items; v_name text; v_delta integer;
 begin
-  if not public.is_owner() then raise exception 'Hanya Owner yang boleh memutuskan'; end if;
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor yang boleh memutuskan'; end if;
   select * into r from public.requests where id = p_id for update;
   if not found then raise exception 'Permintaan tidak ditemukan'; end if;
   if r.status <> 'pending' then raise exception 'Permintaan ini sudah diputuskan'; end if;
@@ -1989,6 +1996,18 @@ begin
     elsif r.kind = 'harga' then
       update public.items set sell_price = r.new_price where id = r.item_id;
       if not found then raise exception 'Barang sudah dihapus'; end if;
+    elsif r.kind = 'barang' then
+      declare sz text; v_item uuid; v_pl jsonb := r.payload; v_list text[];
+      begin
+        v_list := case when length(trim(coalesce(v_pl->>'sizes', ''))) = 0 then array[null]::text[] else regexp_split_to_array(trim(v_pl->>'sizes'), '\s*,\s*') end;
+        foreach sz in array v_list loop
+          insert into public.items (name, brand, category, color, size, sell_price)
+          values (v_pl->>'name', v_pl->>'brand', v_pl->>'category', v_pl->>'color', sz, (v_pl->>'price')::numeric) returning id into v_item;
+          if (v_pl->>'stock')::integer > 0 then
+            insert into public.stock_movements (item_id, qty, kind, ref_type, ref_id, note) values (v_item, (v_pl->>'stock')::integer, 'opening', 'request', r.id, 'Stok awal (permintaan)');
+          end if;
+        end loop;
+      end;
     elsif r.kind = 'batal' then
       if r.sale_id is null then raise exception 'Penjualan sudah dihapus'; end if;
       if (select channel from public.sales where id = r.sale_id) = 'online' then raise exception 'Penjualan online dibatalkan lewat Shopify'; end if;
@@ -2003,3 +2022,79 @@ revoke all on function public.request_decide(uuid, boolean, text) from public, a
 grant execute on function public.request_decide(uuid, boolean, text) to authenticated;
 drop trigger if exists trg_audit on public.requests;
 create trigger trg_audit after update on public.requests for each row execute function public.audit_row();
+
+-- v3.6: akun karyawan perlu membaca aturan telat (tanpa data keuangan di tabel settings)
+create or replace view public.pay_settings as
+  select id, late_fee_per_min, late_max_min, late_grace_min from public.settings;
+grant select on public.pay_settings to authenticated;
+
+-- v3.6: karyawan boleh mengajukan barang baru (butuh persetujuan Owner)
+alter table public.requests add column if not exists payload jsonb;
+alter table public.requests drop constraint if exists requests_kind_check;
+alter table public.requests add constraint requests_kind_check check (kind in ('stok', 'harga', 'batal', 'lainnya', 'barang'));
+
+create or replace function public.request_item_new(p_name text, p_brand text, p_category text, p_color text, p_sizes text, p_price numeric, p_stock integer, p_note text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_name text;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'Isi nama barang'; end if;
+  select coalesce(full_name, username) into v_name from public.profiles where id = auth.uid();
+  insert into public.requests (kind, summary, note, payload, created_by, created_name)
+  values ('barang', 'Barang baru: ' || trim(p_name) || coalesce(' (' || nullif(trim(p_brand), '') || ')', '') || coalesce(', size ' || nullif(trim(p_sizes), ''), '') || ', harga Rp ' || coalesce(p_price, 0)::bigint || ', stok awal ' || coalesce(p_stock, 0),
+          nullif(trim(p_note), ''),
+          jsonb_build_object('name', trim(p_name), 'brand', nullif(trim(p_brand), ''), 'category', nullif(trim(p_category), ''), 'color', nullif(trim(p_color), ''), 'sizes', coalesce(p_sizes, ''), 'price', coalesce(p_price, 0), 'stock', coalesce(p_stock, 0)),
+          auth.uid(), v_name)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.request_item_new(text, text, text, text, text, numeric, integer, text) from public, anon;
+grant execute on function public.request_item_new(text, text, text, text, text, numeric, integer, text) to authenticated;
+
+-- v3.7: PO ke brand / merch band: tahap PO (belum datang) -> datang, DP / pelunasan dengan bukti per pembayaran
+alter table public.goods_receipts add column if not exists stage    text not null default 'datang';
+alter table public.goods_receipts drop constraint if exists goods_receipts_stage_check;
+alter table public.goods_receipts add constraint goods_receipts_stage_check check (stage in ('po', 'datang'));
+alter table public.goods_receipts add column if not exists po_no    text;
+alter table public.goods_receipts add column if not exists po_date  date;
+alter table public.goods_receipts add column if not exists eta_date date;
+alter table public.receipt_payments add column if not exists pay_kind text not null default 'cicilan';
+alter table public.receipt_payments drop constraint if exists receipt_payments_pay_kind_check;
+alter table public.receipt_payments add constraint receipt_payments_pay_kind_check check (pay_kind in ('dp', 'cicilan', 'pelunasan'));
+alter table public.documents add column if not exists payment_id uuid references public.receipt_payments(id) on delete set null;
+create index if not exists idx_doc_payment on public.documents (payment_id);
+
+
+-- v3.8: peran Supervisor
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('owner', 'supervisor', 'staff'));
+
+-- Daftar tim untuk Supervisor (tanpa data gaji / keuangan): nama, peran, jadwal mingguan
+create or replace view public.team_basic as
+  select id, username, full_name, role, active, created_at, off_days, full_days from public.profiles
+   where public.is_manager();
+grant select on public.team_basic to authenticated;
+
+-- Supervisor mengatur pola libur / full shift mingguan (hanya kolom jadwal, bukan gaji)
+create or replace function public.set_weekly_pattern(p_user uuid, p_off smallint[], p_full smallint[])
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_manager() then raise exception 'Hanya Owner atau Supervisor'; end if;
+  update public.profiles set off_days = coalesce(p_off, '{}'), full_days = coalesce(p_full, '{}') where id = p_user;
+end;
+$$;
+revoke all on function public.set_weekly_pattern(uuid, smallint[], smallint[]) from public, anon;
+grant execute on function public.set_weekly_pattern(uuid, smallint[], smallint[]) to authenticated;
+
+-- v3.9: foto barang (tampil di Kasir). Foto dikompres di browser sebelum diunggah.
+alter table public.items add column if not exists photo_path text;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('product-photos', 'product-photos', true, 2097152, array['image/jpeg', 'image/webp', 'image/png'])
+on conflict (id) do update set public = true, file_size_limit = 2097152;
+drop policy if exists "photos_insert" on storage.objects;
+create policy "photos_insert" on storage.objects for insert to authenticated with check (bucket_id = 'product-photos' and public.is_manager());
+drop policy if exists "photos_update" on storage.objects;
+create policy "photos_update" on storage.objects for update to authenticated using (bucket_id = 'product-photos' and public.is_manager()) with check (bucket_id = 'product-photos' and public.is_manager());
+drop policy if exists "photos_delete" on storage.objects;
+create policy "photos_delete" on storage.objects for delete to authenticated using (bucket_id = 'product-photos' and public.is_manager());

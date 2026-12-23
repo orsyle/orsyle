@@ -84,8 +84,8 @@ function printDaily(date, reps) {
 PAGES.daily = async function () {
   const tab = state.dailyTab || "form";
   const tabs = [["form", "Isi Laporan"], ["month", "Rekap Bulan"]];
-  if (isOwner()) tabs.push(["dash", "Dashboard"]);
-  const body = tab === "month" ? await dailyMonth() : tab === "dash" && isOwner() ? await dailyDash() : await dailyForm();
+  if (isMgr()) tabs.push(["dash", "Dashboard"]);
+  const body = tab === "month" ? await dailyMonth() : tab === "dash" && isMgr() ? await dailyDash() : await dailyForm();
   $("#main").innerHTML = `${tabsHtml(tabs, tab)}${body.html}`;
   bindTabs("dailyTab", () => go("daily"));
   body.bind && body.bind();

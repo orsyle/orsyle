@@ -80,6 +80,7 @@ PAGES.kasir = async function () {
   }
 
   $("#main").innerHTML = `
+    <div class="kasir-bar"><div><b>MODE KASIR</b><small>${esc(me.full_name || me.username)} · keranjang dan data shift tetap tersimpan saat keluar</small></div><button class="btn" id="kasir-exit" type="button">Keluar mode kasir</button></div>
     <div class="pos">
       <div class="pos-left">
         <div class="card pos-search">
@@ -88,7 +89,7 @@ PAGES.kasir = async function () {
               <input id="pos-q" type="search" inputmode="search" autocomplete="off" placeholder="Cari nama / brand / warna / ukuran" style="flex:1;margin:0">
               <button class="btn" id="pos-clear" type="button" title="Kosongkan pencarian">Hapus</button>
             </div>
-            <div class="small muted" style="margin-top:6px" id="pos-hint">Ketik untuk mencari, lalu ketuk barang untuk masuk keranjang.</div>
+            <div class="small muted" style="margin-top:6px" id="pos-hint">Ketik untuk mencari. Ketuk barang, lalu pilih size untuk masuk keranjang.</div>
           </div>
         </div>
         <div id="pos-results" class="pos-results"></div>
@@ -100,6 +101,7 @@ PAGES.kasir = async function () {
     </div>
     <div class="pos-bar" id="pos-bar"></div>`;
 
+  $("#kasir-exit").addEventListener("click", () => go("dashboard"));
   const q = $("#pos-q");
   let timer, seq = 0;
 
@@ -108,27 +110,61 @@ PAGES.kasir = async function () {
     const term = text.trim().toLowerCase();
     let qb = sb.from("items").select("*").eq("active", true);
     term.split(/\s+/).filter(Boolean).forEach((w) => (qb = qb.ilike("search", `%${w.replace(/[%_]/g, "")}%`)));
-    const rows = unwrap(await qb.order("name").limit(30));
+    const rows = unwrap(await qb.order("name").limit(400));
     if (mine !== seq) return;
     P.results = rows;
     renderResults();
   }
+  // satu barang (nama + brand + warna) = satu kartu; size dipilih setelah kartu diketuk
+  const groupKey = (it) => [it.name, it.brand, it.color].map((x) => String(x || "").trim().toLowerCase()).join("|");
   function renderResults() {
     const rows = P.results || [];
-    $("#pos-results").innerHTML = rows.length
-      ? rows
-          .map((it) => {
-            const out = it.qty_on_hand <= 0;
-            return `<button type="button" class="pi" data-add="${it.id}">
-              <span class="pi-n">${esc(it.name)}</span>
-              <span class="pi-m">${esc(itemMeta(it)) || "&nbsp;"}</span>
-              <span class="pi-p">${Number(it.sell_price) > 0 ? rp(it.sell_price) : '<i class="neg">Harga kosong</i>'}</span>
-              <span class="pi-s ${out ? "out" : it.is_low ? "low" : ""}">Stok ${it.qty_on_hand}</span>
+    const groups = [];
+    const idx = {};
+    rows.forEach((it) => { const k = groupKey(it); if (idx[k] == null) { idx[k] = groups.length; groups.push({ key: k, rows: [] }); } groups[idx[k]].rows.push(it); });
+    P.groups = groups;
+    $("#pos-results").innerHTML = groups.length
+      ? groups
+          .map((g, gi) => {
+            const f = g.rows[0], total = g.rows.reduce((a, x) => a + Math.max(0, x.qty_on_hand), 0);
+            const prices = g.rows.map((x) => Number(x.sell_price)).filter((x) => x > 0);
+            const lo = Math.min(...prices), hi = Math.max(...prices);
+            const photo = (g.rows.find((x) => x.photo_path) || {}).photo_path;
+            const sizes = g.rows.filter((x) => x.size).length;
+            return `<button type="button" class="pc ${total <= 0 ? "pc-out" : ""}" data-g="${gi}">
+              <span class="pc-img">${photo ? `<img src="${photoUrl(photo)}" alt="" loading="lazy">` : `<i>${esc((f.name || "?").trim().charAt(0).toUpperCase())}</i>`}</span>
+              <span class="pc-n">${esc(f.name)}</span>
+              <span class="pc-m">${esc([f.brand, f.color].filter(Boolean).join(" · ")) || "&nbsp;"}</span>
+              <span class="pc-p">${prices.length ? (lo === hi ? rp(lo) : `${rp(lo)} - ${rp(hi)}`) : '<i class="neg">Harga kosong</i>'}</span>
+              <span class="pc-s ${total <= 0 ? "out" : ""}">${total <= 0 ? "Stok habis" : `Stok total ${total}`}${sizes > 1 ? ` · ${sizes} size` : ""}</span>
             </button>`;
           })
           .join("")
       : '<div class="card"><div class="card-b muted">Barang tidak ditemukan. Cek ejaan.</div></div>';
-    $$("[data-add]", $("#pos-results")).forEach((b) => b.addEventListener("click", () => addItem(rows.find((r) => r.id === b.dataset.add))));
+    $$("[data-g]", $("#pos-results")).forEach((b) => b.addEventListener("click", () => safe(() => openGroup(groups[Number(b.dataset.g)]))));
+  }
+
+  const SIZE_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "4XL", "ALL", "ALL SIZE", "ONE SIZE", "FREE"];
+  const sizeRank = (z) => { const u = String(z || "").toUpperCase(); const i = SIZE_ORDER.indexOf(u); return i >= 0 ? i : /^\d+(\.\d+)?$/.test(u) ? 100 + Number(u) : 500; };
+  async function openGroup(g) {
+    const f = g.rows[0];
+    // ambil semua size barang ini (hasil pencarian bisa hanya memuat sebagian)
+    let qb = sb.from("items").select("*").eq("active", true).eq("name", f.name);
+    qb = f.brand ? qb.eq("brand", f.brand) : qb.is("brand", null);
+    qb = f.color ? qb.eq("color", f.color) : qb.is("color", null);
+    const all = unwrap(await qb);
+    const rows = (all.length ? all : g.rows).slice().sort((a, b) => sizeRank(a.size) - sizeRank(b.size) || String(a.size || "").localeCompare(String(b.size || "")));
+    const photo = (rows.find((x) => x.photo_path) || {}).photo_path;
+    openModal(f.name, `
+      <div class="sz-head">${photo ? `<img class="sz-img" src="${photoUrl(photo)}" alt="">` : ""}<div><b>${esc(f.name)}</b><div class="muted small">${esc([f.brand, f.color].filter(Boolean).join(" · "))}</div><div class="muted small">Pilih size. Size yang habis tidak bisa dipilih.</div></div></div>
+      <div class="sz-grid">${rows.map((it) => {
+        const ok = it.qty_on_hand > 0;
+        return `<button type="button" class="sz ${ok ? "" : "sz-out"}" data-sz="${it.id}" ${ok ? "" : "disabled"}>
+          <b>${esc(it.size || "All size")}</b>
+          <span>${ok ? `Stock : ${it.qty_on_hand}` : "Habis"}</span>
+          <em>${Number(it.sell_price) > 0 ? rp(it.sell_price) : "Harga kosong"}</em></button>`;
+      }).join("")}</div>`, async () => {}, "Tutup");
+    $$("[data-sz]", $("#modal-body")).forEach((b) => b.addEventListener("click", () => { const it = rows.find((x) => x.id === b.dataset.sz); closeModal(); addItem(it); }));
   }
 
   function addItem(it) {
@@ -404,9 +440,11 @@ async function saleDetail(id) {
     ${sale.status === "void" ? `<div class="note mt">Dibatalkan ${sale.voided_at ? fmtDate(sale.voided_at.slice(0, 10)) : ""}${sale.void_reason ? ": " + esc(sale.void_reason) : ""}</div>` : ""}
     <div class="row mt">
       <button class="btn" type="button" id="sd-print">Cetak ulang</button>
-      ${isOwner() && sale.status === "done" && sale.channel !== "online" ? '<button class="btn danger" type="button" id="sd-void">Batalkan penjualan</button>' : ""}
+      ${isMgr() && sale.status === "done" && sale.channel !== "online" ? '<button class="btn danger" type="button" id="sd-void">Batalkan penjualan</button>' : ""}
+      ${!isMgr() && sale.status === "done" && sale.channel !== "online" ? '<button class="btn" type="button" id="sd-ask">Ajukan pembatalan</button>' : ""}
     </div>`, async () => {}, "Tutup");
   $("#sd-print").addEventListener("click", () => printReceipt(receiptHtml(cfg, sale, items, pays)));
+  $("#sd-ask")?.addEventListener("click", () => { closeModal(); setTimeout(() => askVoid(sale), 0); });
   $("#sd-void")?.addEventListener("click", () => {
     closeModal();
     setTimeout(() => openModal(`Batalkan ${sale.sale_no}?`, `<p class="muted small">Stok barang dikembalikan, dan uangnya dicatat sebagai <b>Retur penjualan</b> pada hari ini di rekening yang sama.</p>
