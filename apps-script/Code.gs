@@ -9,10 +9,24 @@ var SUPABASE_ANON_KEY = "ISI_DENGAN_ANON_PUBLIC_KEY";
 var ROOT_FOLDER_NAME = "Orsyle System";
 
 var CATEGORIES = {
-  surat_jalan: "Invoice Brand",
-  bukti_bayar: "Bukti Pembayaran",
-  bukti_transaksi: "Bukti Transaksi"
+  foto_barang: "1. Foto Produk",
+  surat_jalan: "2. Invoice Brand & Ongkir",
+  bukti_bayar: "3. Bukti Transaksi/Pembayaran ke Brand",
+  bukti_transaksi: "3. Bukti Transaksi/Kas Masuk Keluar"
 };
+
+// JALANKAN SEKALI dari editor (pilih fungsi "siapkanFolder" lalu Run) agar semua folder langsung dibuat di Drive Anda
+function siapkanFolder() {
+  var bulan = Utilities.formatDate(new Date(), "Asia/Jakarta", "yyyy-MM");
+  Object.keys(CATEGORIES).forEach(function (k) { catFolder_(CATEGORIES[k], bulan); });
+  Logger.log("Folder siap di Drive: " + ROOT_FOLDER_NAME);
+}
+// "3. Bukti Transaksi/Kas Masuk Keluar" -> folder bersarang, lalu folder bulan
+function catFolder_(path, month) {
+  var f = root_();
+  path.split("/").forEach(function (n) { f = folder_(f, n); });
+  return folder_(f, month);
+}
 
 function doPost(e) {
   try {
@@ -53,7 +67,7 @@ function upload_(req, user) {
   if (!cat) throw new Error("Kategori tidak dikenal");
   if (!/^\d{4}-\d{2}$/.test(req.month || "")) throw new Error("Bulan tidak valid");
   if (!req.data || req.data.length > 14000000) throw new Error("File terlalu besar");
-  var f = folder_(folder_(root_(), cat), req.month);
+  var f = catFolder_(cat, req.month);
   var blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.mime || "application/octet-stream", req.name || "file");
   var file = f.createFile(blob);
   return { ok: true, id: file.getId() };

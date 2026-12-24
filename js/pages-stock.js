@@ -186,18 +186,25 @@ async function deleteItem(it) {
 }
 
 /* ---------- Foto barang: dikompres otomatis (maks 720 px, JPEG, sekitar 40-100 KB) ---------- */
+/* Foto dikecilkan otomatis: sisi terpanjang 640 px, format WebP (JPEG bila browser tidak mendukung), target <= 45 KB.
+   Kualitas diturunkan pelan-pelan, bila masih besar ukuran gambar dikecilkan sedikit (minimal 440 px) agar tetap jelas. */
 async function compressPhoto(file) {
   const bmp = await createImageBitmap(file);
-  let k = Math.min(1, 720 / Math.max(bmp.width, bmp.height)), q = 0.8, blob = null;
-  for (let i = 0; i < 6; i++) {
+  const LIMIT = 45 * 1024;
+  let k = Math.min(1, 640 / Math.max(bmp.width, bmp.height)), q = 0.82, blob = null, type = "image/webp";
+  for (let i = 0; i < 8; i++) {
     const cv = document.createElement("canvas");
     cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
     const ctx = cv.getContext("2d");
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
-    blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", q));
-    if (!blob || blob.size <= 110 * 1024) break;
-    if (q > 0.55) q -= 0.1; else k *= 0.85;
+    blob = await new Promise((ok) => cv.toBlob(ok, type, q));
+    if (blob && blob.type !== type && type === "image/webp") { type = "image/jpeg"; blob = await new Promise((ok) => cv.toBlob(ok, type, q)); } // Safari lama
+    if (!blob || blob.size <= LIMIT) break;
+    if (q > 0.62) q -= 0.08;
+    else if (Math.max(cv.width, cv.height) > 440) k *= 0.88;
+    else q = Math.max(0.5, q - 0.05);
   }
   if (!blob) throw new Error("Foto tidak bisa diproses. Coba foto lain");
   return blob;
@@ -205,24 +212,29 @@ async function compressPhoto(file) {
 async function uploadItemPhoto(file) {
   if (!/^image\//.test(file.type)) throw new Error("File foto harus berupa gambar");
   const blob = await compressPhoto(file);
-  const path = `p/${crypto.randomUUID()}.jpg`;
-  const up = await sb.storage.from("product-photos").upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" });
+  const ext = blob.type === "image/webp" ? "webp" : "jpg";
+  const path = `p/${crypto.randomUUID()}.${ext}`;
+  const up = await sb.storage.from("product-photos").upload(path, blob, { contentType: blob.type, cacheControl: "31536000" });
   if (up.error) throw new Error("Foto gagal diunggah: " + up.error.message);
+  // salinan ke Google Drive bila diaktifkan (tidak menghambat; gagal = foto tetap aman di Supabase)
+  if (typeof useDrive === "function" && useDrive()) {
+    toBase64(blob).then((data) => driveCall({ action: "upload", category: "foto_barang", month: new Date().toISOString().slice(0, 7), name: path.split("/")[1], mime: blob.type, data })).catch((e) => console.warn("Salinan Drive gagal:", e.message));
+  }
   return { path, kb: Math.round(blob.size / 1024) };
 }
 const photoUrl = (p) => (p ? sb.storage.from("product-photos").getPublicUrl(p).data.publicUrl : null);
 
 /* ---------- Ukuran + stok awal per ukuran (dipakai tambah barang & ajukan barang baru) ---------- */
-function sizeRowHtml(size = "", stock = "") {
-  return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran (mis. S, M, 40)" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="Stok awal" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
+function sizeRowHtml(size = "", stock = "", ph = "Stok awal") {
+  return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran (mis. S, M, 40)" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="${esc(ph)}" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
 }
-function sizeBlockHtml() {
-  return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">Ukuran dan stok awal tiap ukuran</div><div id="sz-list">${sizeRowHtml()}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran.</p></div>`;
+function sizeBlockHtml(title = "Ukuran dan stok awal tiap ukuran", ph = "Stok awal") {
+  return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">${title}</div><div id="sz-list" data-ph="${esc(ph)}">${sizeRowHtml("", "", ph)}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran.</p></div>`;
 }
 function bindSizeBlock() {
   const list = $("#sz-list");
   if (!list) return;
-  $("#sz-add").addEventListener("click", () => { list.insertAdjacentHTML("beforeend", sizeRowHtml()); const i = $$("input[name=sz_name]", list); i[i.length - 1].focus(); });
+  $("#sz-add").addEventListener("click", () => { list.insertAdjacentHTML("beforeend", sizeRowHtml("", "", list.dataset.ph || "Stok awal")); const i = $$("input[name=sz_name]", list); i[i.length - 1].focus(); });
   list.addEventListener("click", (e) => {
     const b = e.target.closest("[data-szdel]");
     if (!b) return;

@@ -154,6 +154,7 @@ PAGES.restock = async function () {
    RETUR BRAND
    ===================================================================== */
 const RET_ST = { diajukan: "Diajukan", dikirim: "Dikirim ke brand", diganti: "Sudah diganti", selesai: "Selesai" };
+const retLine = () => `<div class="ret-line"><input name="item_name" placeholder="Nama / kode produk" required><input name="size" placeholder="Size"><input name="qty" type="number" inputmode="numeric" min="1" step="1" placeholder="Qty" required><button type="button" class="btn small danger" data-retdel>Hapus</button></div>`;
 PAGES.retur = async function () {
   const f = state.retF || "open";
   const all = unwrap(await sb.from("brand_returns").select("*").order("return_date", { ascending: false }));
@@ -163,10 +164,10 @@ PAGES.retur = async function () {
     ${card("Catat retur ke brand", "Untuk barang defect / salah kirim yang dikembalikan ke brand", `<form id="ret-form"><div class="fgrid">
       <label>Tanggal <input type="date" name="return_date" value="${today()}" required></label>
       <label>Brand <input name="brand" required placeholder="Isi nama brand"></label>
-      <label>Nama / kode produk <input name="item_name" required placeholder="Isi nama atau kode produk"></label>
-      <label>Size <input name="size" placeholder="Isi size"></label>
-      <label>Qty <input type="number" name="qty" min="1" step="1" required placeholder="Isi jumlah"></label>
-      <label>Alasan <input name="reason" placeholder="Isi alasan retur"></label></div>
+      <label>Alasan (berlaku untuk semua barang) <input name="reason" placeholder="Isi alasan retur"></label></div>
+      <div class="small mt" style="font-weight:600;margin-bottom:6px">Barang yang diretur (satu brand, boleh banyak barang)</div>
+      <div id="ret-lines">${retLine()}</div>
+      <div class="row mt mb"><button type="button" class="btn small" id="ret-add">+ Tambah barang</button></div>
       <button class="btn dark" type="submit">+ Catat retur</button></form>`)}
     <div class="row between mt mb">${seg([["open", "Belum selesai"], ["all", "Semua"], ["selesai", "Selesai"]], f, "data-rf")}${pdfBtn()}</div>
     ${card(`Daftar retur (${list.length})`, "Ubah status saat barang dikirim, diganti, dan selesai", tbl([...cols, ...(isOwner() ? [{ h: "" }] : [])],
@@ -174,10 +175,16 @@ PAGES.retur = async function () {
         `<select data-st="${r.id}" style="margin:0;min-width:150px">${Object.entries(RET_ST).map(([k, v]) => `<option value="${k}" ${r.status === k ? "selected" : ""}>${v}</option>`).join("")}</select>`,
         ...(isOwner() ? [`<button class="btn small danger" data-del="${r.id}">Hapus</button>`] : [])]), { empty: "Belum ada retur." }))}`;
   bindSeg("retF", () => go("retur"), "data-rf");
+  $("#ret-add").addEventListener("click", () => { $("#ret-lines").insertAdjacentHTML("beforeend", retLine()); const i = $$("#ret-lines input[name=item_name]"); i[i.length - 1].focus(); });
+  $("#ret-lines").addEventListener("click", (e) => { const b = e.target.closest("[data-retdel]"); if (!b) return; if ($$(".ret-line").length > 1) b.closest(".ret-line").remove(); else $$(".ret-line input").forEach((i) => (i.value = "")); });
   $("#ret-form").addEventListener("submit", (e) => { e.preventDefault(); safe(async () => {
     const d = new FormData(e.target);
-    unwrap(await sb.from("brand_returns").insert({ return_date: d.get("return_date"), brand: d.get("brand").trim(), item_name: d.get("item_name").trim(), size: d.get("size").trim() || null, qty: Number(d.get("qty")), reason: d.get("reason").trim() || null }));
-    toast("Retur dicatat"); go("retur");
+    const nm = d.getAll("item_name"), sz = d.getAll("size"), qt = d.getAll("qty");
+    const rows = nm.map((n, i) => ({ return_date: d.get("return_date"), brand: d.get("brand").trim(), item_name: String(n).trim(), size: String(sz[i]).trim() || null, qty: Math.round(Number(qt[i])), reason: d.get("reason").trim() || null })).filter((r) => r.item_name);
+    if (!rows.length) throw new Error("Isi minimal satu barang");
+    if (rows.some((r) => !(r.qty >= 1))) throw new Error("Qty tiap barang minimal 1");
+    unwrap(await sb.from("brand_returns").insert(rows));
+    toast(rows.length > 1 ? `${rows.length} barang retur dicatat` : "Retur dicatat"); go("retur");
   }); });
   $$("[data-st]").forEach((s) => s.addEventListener("change", () => safe(async () => { unwrap(await sb.from("brand_returns").update({ status: s.value }).eq("id", s.dataset.st)); toast("Status diperbarui"); go("retur"); })));
   $$("[data-del]").forEach((b) => b.addEventListener("click", () => safe(async () => { if (!confirm("Hapus retur ini?")) return; unwrap(await sb.from("brand_returns").delete().eq("id", b.dataset.del)); go("retur"); })));

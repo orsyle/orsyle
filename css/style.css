@@ -581,3 +581,9 @@ details.more { margin-top: 12px; border: 1px solid var(--line); border-radius: 1
 details.more summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
 .sz-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
 .sz-row input { margin: 0; }
+.ret-line { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+.ret-line input { margin: 0; }
+@media (max-width: 640px) { .ret-line { grid-template-columns: 1fr 1fr; } .ret-line input:first-child { grid-column: 1 / -1; } }
+.ph-cell { display: flex; align-items: center; gap: 6px; min-width: 84px; }
+.ph-thumb { width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.ph-pick { cursor: pointer; margin: 0; }

@@ -2227,3 +2227,68 @@ end;
 $$;
 revoke all on function public.post_receipt_to_stock(uuid) from public, anon;
 grant execute on function public.post_receipt_to_stock(uuid) to authenticated;
+
+
+-- v3.10b: foto barang dari form PO / kedatangan
+alter table public.goods_receipt_items add column if not exists photo_path text;
+drop policy if exists "photos_insert" on storage.objects;
+create policy "photos_insert" on storage.objects for insert to authenticated with check (bucket_id = 'product-photos' and public.is_active());
+
+create or replace function public.post_receipt_to_stock(p_receipt uuid)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.goods_receipts; l record; v_item uuid; v_cnt integer := 0; v_q integer;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  select * into r from public.goods_receipts where id = p_receipt for update;
+  if not found then raise exception 'Kedatangan tidak ditemukan'; end if;
+  if r.stage = 'po' then raise exception 'Barang belum datang. Ubah tahap menjadi Sudah datang dulu'; end if;
+  if r.stock_posted then raise exception 'Kedatangan ini sudah dimasukkan ke stok'; end if;
+
+  for l in select * from public.goods_receipt_items where receipt_id = p_receipt and qty_received - defect_qty > 0 order by sort loop
+    v_q := l.qty_received - l.defect_qty;
+    v_item := l.item_id;
+    if v_item is null then
+      select id into v_item from public.items
+       where lower(name) = lower(trim(l.item_name))
+         and lower(coalesce(brand, ''))  = lower(coalesce(trim(r.brand), ''))
+         and lower(coalesce(color, ''))  = lower(coalesce(trim(l.color), ''))
+         and lower(coalesce(size, ''))   = lower(coalesce(trim(l.size), ''))
+       limit 1;
+    end if;
+    if v_item is null then
+      insert into public.items (name, brand, category, color, size, sell_price, photo_path)
+      values (trim(l.item_name), nullif(trim(r.brand), ''), nullif(trim(l.category), ''),
+              nullif(trim(l.color), ''), nullif(trim(l.size), ''), coalesce(l.sell_price, 0),
+              coalesce(l.photo_path, (select i2.photo_path from public.items i2 where lower(i2.name) = lower(trim(l.item_name)) and lower(coalesce(i2.brand, '')) = lower(coalesce(trim(r.brand), '')) and lower(coalesce(i2.color, '')) = lower(coalesce(trim(l.color), '')) and i2.photo_path is not null limit 1)))
+      returning id into v_item;
+    elsif coalesce(l.sell_price, 0) > 0 then
+      update public.items set sell_price = l.sell_price, active = true where id = v_item;
+    end if;
+    if coalesce(l.unit_cost, 0) > 0 then
+      insert into public.item_costs (item_id, cost) values (v_item, l.unit_cost)
+      on conflict (item_id) do update set cost = excluded.cost, updated_at = now();
+    end if;
+
+    if l.photo_path is not null then
+      -- foto dari kedatangan dipasang ke barang ini dan ukuran lain yang namanya + warnanya sama
+      update public.items set photo_path = l.photo_path
+       where id = v_item
+          or (lower(name) = lower(trim(l.item_name))
+              and lower(coalesce(brand, '')) = lower(coalesce(trim(r.brand), ''))
+              and lower(coalesce(color, '')) = lower(coalesce(trim(l.color), '')));
+    end if;
+    update public.goods_receipt_items set item_id = v_item where id = l.id;
+    insert into public.stock_movements (item_id, move_date, qty, kind, ref_type, ref_id, note)
+    values (v_item, public.today_local(), v_q, 'receipt', 'receipt', p_receipt,
+            'Barang datang ' || coalesce(r.invoice_no, r.brand));
+    v_cnt := v_cnt + 1;
+  end loop;
+
+  update public.goods_receipts set stock_posted = true, stock_posted_at = now() where id = p_receipt;
+  return v_cnt;
+end;
+$$;
+revoke all on function public.post_receipt_to_stock(uuid) from public, anon;
+grant execute on function public.post_receipt_to_stock(uuid) to authenticated;

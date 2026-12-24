@@ -12,7 +12,7 @@ const CONFIG = {
   EMAIL_DOMAIN: "orsyle.local",
   // Opsional: alamat Web App Google Apps Script (lihat README bagian Google Drive).
   // Jika diisi, foto bukti disimpan di Google Drive Anda. Jika kosong, disimpan di Supabase Storage.
-  DRIVE_SCRIPT_URL: "",
+  DRIVE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbxlyzFIzzOUsv4Rc9ULkrCbSvolAk8SJ_VBH7OsLYk7aUduLuNT3aGCSckce2rmjarosw/exec",
   // Ubah menjadi true setelah Edge Function "shopify" terpasang (lihat README bagian Shopify).
   SHOPIFY_ENABLED: false
 };

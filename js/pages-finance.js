@@ -580,6 +580,10 @@ PAGES.pengaturan = async function () {
         tbl([{ h: "Nama" }, { h: "Jenis" }, { h: "Saldo awal", cls: "right" }, { h: "Status" }, { h: "" }],
           accounts.map((a) => [esc(a.name), a.kind === "cash" ? "Kas" : "Bank", rp(a.opening_balance), `<span class="badge ${a.active ? "dark" : "dash"}">${a.active ? "Aktif" : "Nonaktif"}</span>`,
             `<div class="row"><button class="btn small" data-editacc="${a.id}">Ubah</button><button class="btn small" data-toggleacc="${a.id}">${a.active ? "Nonaktifkan" : "Aktifkan"}</button></div>`])));
+  } else if (tab === "foto") {
+    body = card("Foto & penyimpanan", "Foto barang disimpan di Supabase Storage. Cek pemakaian dan bersihkan foto yang tidak lagi dipakai",
+      `<div id="foto-info" class="muted">Menghitung...</div>
+       <div class="note mt">Google Drive: ${useDrive() ? "<b>aktif</b>. Foto barang baru otomatis disalin ke folder <b>Orsyle System / Foto Barang</b> di Drive Anda, dan dokumen disimpan di Drive." : "<b>belum aktif</b>. Isi <code>DRIVE_SCRIPT_URL</code> di js/config.js (lihat README bagian G) agar foto barang disalin ke Drive dan dokumen disimpan di Drive."}</div>`);
   } else if (tab === "pos") {
     const [pc, pms] = await Promise.all([
       sb.from("pos_settings").select("*").eq("id", 1).single(),
@@ -636,9 +640,10 @@ PAGES.pengaturan = async function () {
     state._expGroups = expGroups;
   }
 
-  $("#main").innerHTML = `${tabsHtml([["book", "Pembukuan"], ["acc", "Rekening Kas & Bank"], ["pos", "Kasir & Pembayaran"], ["coa", "Daftar Akun (COA)"]], tab)}${body}`;
+  $("#main").innerHTML = `${tabsHtml([["book", "Pembukuan"], ["acc", "Rekening Kas & Bank"], ["pos", "Kasir & Pembayaran"], ["coa", "Daftar Akun (COA)"], ["foto", "Foto & Penyimpanan"]], tab)}${body}`;
   bindTabs("setTab", () => go("pengaturan"));
 
+  if (tab === "foto") bindFotoStorage();
   const sf = $("#set-form");
   if (sf) sf.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -802,3 +807,46 @@ PAGES.pengaturan = async function () {
     })));
   }
 };
+
+/* ---------- Foto & penyimpanan: hitung pemakaian, hapus foto yang tidak dipakai barang mana pun ---------- */
+async function scanPhotoStorage() {
+  const files = [];
+  for (let off = 0; ; off += 1000) {
+    const r = await sb.storage.from("product-photos").list("p", { limit: 1000, offset: off });
+    if (r.error) throw new Error("Gagal membaca penyimpanan foto: " + r.error.message);
+    (r.data || []).forEach((x) => x.name && x.id !== null && files.push({ path: "p/" + x.name, size: (x.metadata && x.metadata.size) || 0, at: x.created_at ? new Date(x.created_at).getTime() : 0 }));
+    if (!r.data || r.data.length < 1000) break;
+  }
+  const [a, b] = await Promise.all([
+    fetchAll(() => sb.from("items").select("photo_path").not("photo_path", "is", null)),
+    fetchAll(() => sb.from("goods_receipt_items").select("photo_path").not("photo_path", "is", null)),
+  ]);
+  const used = new Set([...a, ...b].map((x) => x.photo_path));
+  const old = Date.now() - 3600 * 1000;               // foto yang baru diunggah (< 1 jam) tidak disentuh
+  const orphans = files.filter((f) => !used.has(f.path) && f.at < old);
+  return { files, orphans, total: files.reduce((s, f) => s + f.size, 0), orphanSize: orphans.reduce((s, f) => s + f.size, 0) };
+}
+const fmtMB = (b) => (b / 1048576).toFixed(1) + " MB";
+function bindFotoStorage() {
+  const box = $("#foto-info");
+  const draw = async () => {
+    try {
+      const r = await scanPhotoStorage();
+      box.innerHTML = `<div class="grid g3 mb">${stat("Jumlah foto", String(r.files.length), "di penyimpanan", "box")}${stat("Terpakai", fmtMB(r.total), "dari sekitar 1000 MB (paket gratis)", "wallet")}${stat("Tidak terpakai", String(r.orphans.length), fmtMB(r.orphanSize) + " bisa dibebaskan", "alert")}</div>
+        <button class="btn dark" id="foto-clean" ${r.orphans.length ? "" : "disabled"}>Hapus ${r.orphans.length} foto tidak terpakai</button>
+        <p class="muted small">Hanya foto yang tidak dipakai barang atau baris PO mana pun yang dihapus. Foto barang aktif tidak tersentuh. Angka 1000 MB adalah batas paket gratis Supabase saat ini, cek di dashboard Supabase bila berubah.</p>`;
+      $("#foto-clean")?.addEventListener("click", () => {
+        if (!confirm(`Hapus ${r.orphans.length} foto yang tidak dipakai? Tindakan ini tidak bisa dibatalkan.`)) return;
+        safe(async () => {
+          for (let i = 0; i < r.orphans.length; i += 100) {
+            const x = await sb.storage.from("product-photos").remove(r.orphans.slice(i, i + 100).map((f) => f.path));
+            if (x.error) throw new Error("Gagal menghapus: " + x.error.message);
+          }
+          toast(`${r.orphans.length} foto dihapus, ${fmtMB(r.orphanSize)} dibebaskan`);
+          draw();
+        });
+      });
+    } catch (e) { box.textContent = e.message; }
+  };
+  draw();
+}

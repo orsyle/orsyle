@@ -1,4 +1,4 @@
-# Orsyle System v3.10 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.12 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -126,7 +126,22 @@ Setelah update: jalankan lagi `supabase/schema.sql` (membuat kolom foto dan temp
 - **PO & Receiving lebih ringkas.** Daftar: satu baris per PO/kedatangan (Tanggal, Brand, No., Barang, Status, Total, Pembayaran) lalu PDF. Form: Tahap (PO / Sudah datang), Brand, Tanggal, No. PO/invoice, Total tagihan, lalu baris Nama, Warna, Size, Jumlah (+ harga untuk Owner). Kategori, qty surat jalan, defect, PIC, jatuh tempo, dll ada di "Detail lain" atau centang "Tampilkan kolom detail".
 - **Barang datang otomatis masuk stok.** Simpan dengan tahap "Sudah datang": barang yang sudah ada bertambah stoknya, barang baru dibuat otomatis (foto ikut dari ukuran lain yang sama). Tombol "Masukkan ke stok" hanya cadangan bila otomatis gagal.
 - **Pelanggan opsional di Kasir.** Saat bayar ada kolom nama dan No. HP (boleh kosong). Nama baru otomatis tersimpan di menu Pelanggan.
-- **Wajib jalankan ulang `supabase/schema.sql`** (ada fungsi baru).
+- **Foto di PO / kedatangan.** Tiap baris punya tombol Foto, dan tombol "+ Barang baru (foto + banyak size)" mengisi nama, warna, foto, harga, lalu ukuran dengan jumlah masing-masing sekaligus. Saat simpan (tahap "Sudah datang"), barang dibuat di data barang, stok bertambah, dan foto terpasang ke semua ukuran barang itu (nama + warna sama). Pada tahap PO foto ikut tersimpan dan terpasang saat barang datang.
+- **Retur banyak barang.** Satu brand, satu tanggal, satu alasan, lalu tambah barang sebanyak perlu dengan "+ Tambah barang".
+- **Wajib jalankan ulang `supabase/schema.sql`** (ada fungsi dan kolom baru).
+
+## C10. Foto: salinan Drive dan pembersih (v3.12)
+
+- **Pengaturan → tab "Foto & Penyimpanan"** (Owner): jumlah foto, ukuran terpakai, dan tombol **Hapus foto tidak terpakai** (foto yang tidak dipakai barang atau baris PO mana pun; foto yang baru diunggah kurang dari 1 jam tidak disentuh).
+- **Salinan foto barang ke Google Drive.** Bila `DRIVE_SCRIPT_URL` sudah diisi, setiap foto barang baru otomatis disalin ke `Orsyle System / Foto Barang / BULAN`. Foto tetap tampil dari Supabase agar kasir cepat. **Wajib:** tempel ulang isi `apps-script/Code.gs` yang baru ke Apps Script (ada kategori Foto Barang), lalu **Deploy → Kelola deployment → Edit → Versi baru → Deploy**. Foto lama tidak ikut disalin, hanya yang diunggah setelah ini.
+
+## C11. Struktur folder Google Drive
+
+Folder utama `Orsyle System` berisi: `1. Foto Produk`, `2. Invoice Brand & Ongkir`, dan `3. Bukti Transaksi` (isinya `Pembayaran ke Brand` dan `Kas Masuk Keluar`). Di dalam tiap folder ada folder per bulan (2026-12, dst). Jalankan fungsi `siapkanFolder` sekali di Apps Script agar semua folder langsung dibuat. Invoice ongkir diunggah di kolom "invoice dari brand" pada form PO (boleh pilih beberapa file sekaligus).
+
+## C12. Kompres foto barang (v3.13)
+
+Foto barang otomatis dikecilkan di browser sebelum diunggah: sisi terpanjang 640 px, format WebP (JPEG bila browser tidak mendukung), target maksimal 45 KB. Foto biasa biasanya 15 sampai 40 KB. Dengan ukuran ini 1 GB Supabase muat sekitar 25.000 foto.
 
 ## D. Masalah umum
 

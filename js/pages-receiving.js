@@ -86,7 +86,7 @@ async function recList() {
 /* ---------- Form: tambah / ubah satu PO / kedatangan ---------- */
 /* kolom utama: Nama, Warna, Size, Qty (+ harga). Kolom .x-col disembunyikan sampai "Detail lain" dicentang */
 const itemCols = (owner) => [
-  { h: "Nama barang", cls: "wrap" }, { h: "Warna" }, { h: "Size" }, { h: "Jumlah" },
+  { h: "Nama barang", cls: "wrap" }, { h: "Foto" }, { h: "Warna" }, { h: "Size" }, { h: "Jumlah" },
   ...(owner ? [{ h: "Harga modal", cls: "right" }, { h: "Harga jual", cls: "right" }] : []),
   { h: "Kategori", cls: "x-col" }, { h: "Qty surat jalan", cls: "x-col right" }, { h: "Selisih", cls: "x-col right" }, { h: "Defect", cls: "x-col right" }, { h: "Keterangan", cls: "x-col wrap" },
   { h: "" },
@@ -96,6 +96,7 @@ const itemCells = (it = {}, owner = false, lock = false) => {
   return [
     `<input class="it-name" value="${esc(it.item_name)}" placeholder="Nama barang" ${d}>
      <input type="hidden" class="it-item" value="${esc(it.item_id || "")}">${owner ? "" : `<input type="hidden" class="it-cost" value="${it.unit_cost ?? ""}"><input type="hidden" class="it-price" value="${it.sell_price ?? ""}">`}`,
+    `<div class="ph-cell"><img class="ph-thumb" ${it.photo_path ? `src="${esc(photoUrl(it.photo_path))}"` : "hidden"} alt=""><input type="hidden" class="it-pp" value="${esc(it.photo_path || "")}">${lock ? "" : '<label class="btn small ph-pick">Foto<input type="file" accept="image/*" class="it-photo" hidden></label>'}</div>`,
     `<input class="it-color" value="${esc(it.color)}" placeholder="Warna" style="min-width:90px" ${d}>`,
     `<input class="it-size" value="${esc(it.size)}" placeholder="Size" style="min-width:64px" ${d}>`,
     `<input class="it-qr" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_received ?? ""}" placeholder="0" style="min-width:70px" ${d}>`,
@@ -160,7 +161,7 @@ async function recForm(id) {
     <label class="chk"><input type="checkbox" id="x-toggle"> Tampilkan kolom detail (kategori, qty surat jalan, defect, keterangan)</label>
     <div id="items-wrap" class="hide-x">${tbl(ITEM_COLS, (items.length ? items : [{}]).map((x) => itemCells(x, owner, lock)), { bodyId: "items-body" })}</div>
     <div class="row between mt">
-      ${lock ? "<span></span>" : '<button type="button" class="btn small" id="btn-addrow">+ Tambah baris</button>'}
+      ${lock ? "<span></span>" : '<div class="row"><button type="button" class="btn small dark" id="btn-addgroup">+ Barang baru (foto + banyak size)</button><button type="button" class="btn small" id="btn-addrow">+ Tambah baris</button></div>'}
       <div class="small"><b>Total <span id="tot-r">0</span> pcs</b><span> · Surat jalan <span id="tot-i">0</span> · Defect <span id="tot-f">0</span> · <span id="tot-d"></span></span></div>
     </div>
     <p class="muted small">Satu baris = satu barang + satu warna + satu size. Untuk size lain tekan <b>Duplikat</b>. Barang yang sudah ada otomatis bertambah stoknya, barang baru otomatis dibuat.${owner ? " Harga modal dan harga jual kosong = tidak diubah." : ""}</p>`;
@@ -237,7 +238,7 @@ async function recForm(id) {
       qty_invoice: $(".it-qi", tr).value === "" ? num($(".it-qr", tr).value) : num($(".it-qi", tr).value), qty_received: num($(".it-qr", tr).value), defect_qty: num($(".it-df", tr).value), note: $(".it-note", tr).value.trim() || null,
       unit_cost: $(".it-cost", tr).value === "" ? null : Number($(".it-cost", tr).value),
       sell_price: $(".it-price", tr).value === "" ? null : Number($(".it-price", tr).value),
-      item_id: $(".it-item", tr).value || null,
+      item_id: $(".it-item", tr).value || null, photo_path: $(".it-pp", tr).value || null,
     }));
   const recalc = () => {
     const rows = readRows();
@@ -247,6 +248,18 @@ async function recForm(id) {
     $("#tot-d").textContent = ti === tr ? "Qty sesuai" : `Selisih ${tr - ti > 0 ? "+" : ""}${tr - ti} pcs`;
   };
   body.addEventListener("input", recalc);
+  const setPhoto = (tr, path) => {
+    const nm = $(".it-name", tr).value.trim().toLowerCase(), cl = $(".it-color", tr).value.trim().toLowerCase();
+    $$("tr", body).filter((x) => x === tr || (nm && $(".it-name", x).value.trim().toLowerCase() === nm && $(".it-color", x).value.trim().toLowerCase() === cl)).forEach((x) => {
+      $(".it-pp", x).value = path; const im = $(".ph-thumb", x); im.src = photoUrl(path); im.hidden = false;
+    });
+  };
+  body.addEventListener("change", (e) => {
+    const inp = e.target.closest(".it-photo");
+    if (!inp || !inp.files[0]) return;
+    const tr = inp.closest("tr"), file = inp.files[0];
+    safe(async () => { const r = await uploadItemPhoto(file); setPhoto(tr, r.path); toast(`Foto terpasang (${r.kb} KB). Barang dengan nama dan warna sama ikut terisi`); });
+  });
   body.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
     if (!b) return;
@@ -261,6 +274,31 @@ async function recForm(id) {
     recalc();
   });
   $("#btn-addrow")?.addEventListener("click", () => { body.insertAdjacentHTML("beforeend", trHtml(ITEM_COLS, itemCells({}, owner, false))); recalc(); });
+  $("#btn-addgroup")?.addEventListener("click", () => {
+    openModal("Barang baru: isi sekali, banyak size", `<p class="muted small">Foto dan data barang cukup diisi sekali. Tiap size jadi satu baris dengan jumlah sendiri-sendiri. Saat disimpan, barang dibuat di data barang dan stoknya bertambah.</p>
+      <div class="fgrid">
+        <label class="full">Nama barang <input name="gname" required placeholder="Isi nama barang"></label>
+        <label>Warna <input name="gcolor" placeholder="Isi warna"></label>
+        <label>Kategori <input name="gcat" list="cat-list" placeholder="Isi kategori"></label>
+        <label class="full">Foto barang <input type="file" name="gphoto" accept="image/*"></label>
+        ${owner ? `<label>Harga modal (Rp) <input name="gcost" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga modal"></label>` : ""}
+        <label>Harga jual (Rp) <input name="gprice" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
+        ${sizeBlockHtml("Ukuran dan jumlah barang datang tiap ukuran", "Jumlah")}
+      </div>`, async (f) => {
+      const list = readSizeList(f);
+      let path = "";
+      const file = f.get("gphoto");
+      if (file && file.size) path = (await uploadItemPhoto(file)).path;
+      const base = { item_name: String(f.get("gname")).trim(), color: String(f.get("gcolor")).trim(), category: String(f.get("gcat")).trim(), photo_path: path || null,
+        unit_cost: owner ? f.get("gcost") : "", sell_price: f.get("gprice") };
+      const blank = $$("tr", body).filter((tr) => !$(".it-name", tr).value.trim() && !$(".it-qr", tr).value);
+      if (blank.length && blank.length === $$("tr", body).length) body.innerHTML = "";
+      list.forEach((x) => body.insertAdjacentHTML("beforeend", trHtml(ITEM_COLS, itemCells({ ...base, size: x.size, qty_received: x.stock, qty_invoice: "" }, owner, false))));
+      recalc();
+      toast(`${list.length} baris ditambahkan. Tekan Simpan untuk memasukkan ke data barang dan stok`);
+    }, "Tambahkan ke daftar");
+    bindSizeBlock();
+  });
   recalc();
 
   const stageSync = () => {
