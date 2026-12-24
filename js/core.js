@@ -433,3 +433,30 @@ function enhanceFiles(root) {
 document.addEventListener("DOMContentLoaded", () => {
   new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && enhanceFiles(n)))).observe(document.body, { childList: true, subtree: true });
 });
+
+
+/* ---------- Harga modal dari harga jual dan diskon (%) ----------
+   Isi harga jual + diskon, harga modal otomatis = harga jual dikurangi diskon. Harga modal tetap boleh diubah langsung
+   (diskonnya ikut dihitung ulang). q = { price, cost, disc } berupa selector di dalam baris (tr) atau form. */
+function discOf(price, cost) {
+  const p = Number(price), c = Number(cost);
+  if (!(p > 0) || !(c >= 0) || cost === "" || cost == null) return "";
+  return String(Math.round((1 - c / p) * 1000) / 10);
+}
+function bindCostCalc(root, q) {
+  root.addEventListener("input", (e) => {
+    const t = e.target;
+    if (!t.matches || !(t.matches(q.price) || t.matches(q.cost) || t.matches(q.disc))) return;
+    const grp = t.closest("tr") || root;
+    const P = grp.querySelector(q.price), C = grp.querySelector(q.cost), D = grp.querySelector(q.disc);
+    if (!P || !C || !D) return;
+    const val = (el) => (el.type === "number" ? parseFloat(el.value) : numIn(el.value));   // numIn membaca titik sebagai pemisah ribuan
+    const price = val(P) || 0;
+    if (t.matches(q.cost)) {
+      D.value = C.value.trim() === "" ? "" : discOf(price, val(C));
+    } else if (D.value.trim() !== "" && price > 0) {
+      const d = Math.min(100, Math.max(0, parseFloat(String(D.value).replace(",", ".")) || 0));
+      C.value = String(Math.round(price * (1 - d / 100)));
+    }
+  });
+}

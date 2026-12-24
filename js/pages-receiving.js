@@ -87,7 +87,7 @@ async function recList() {
 /* kolom utama: Nama, Warna, Size, Qty (+ harga). Kolom .x-col disembunyikan sampai "Detail lain" dicentang */
 const itemCols = (owner) => [
   { h: "Nama barang", cls: "wrap" }, { h: "Foto" }, { h: "Warna" }, { h: "Size" }, { h: "Jumlah" },
-  ...(owner ? [{ h: "Harga modal", cls: "right" }, { h: "Harga jual", cls: "right" }] : []),
+  ...(owner ? [{ h: "Harga jual", cls: "right" }, { h: "Diskon (%)", cls: "right" }, { h: "Harga modal", cls: "right" }] : []),
   { h: "Kategori", cls: "x-col" }, { h: "Qty surat jalan", cls: "x-col right" }, { h: "Selisih", cls: "x-col right" }, { h: "Defect", cls: "x-col right" }, { h: "Keterangan", cls: "x-col wrap" },
   { h: "" },
 ];
@@ -103,8 +103,9 @@ const itemCells = (it = {}, owner = false, lock = false) => {
     `<input class="it-size" value="${esc(it.size)}" placeholder="Size" style="min-width:64px" ${d}>`,
     `<input class="it-qr" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_received ?? ""}" placeholder="0" style="min-width:70px" ${d}>`,
     ...(owner ? [
-      `<input class="it-cost" type="number" inputmode="numeric" min="0" step="any" value="${it.unit_cost ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
       `<input class="it-price" type="number" inputmode="numeric" min="0" step="any" value="${it.sell_price ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
+      `<input class="it-disc" type="number" inputmode="decimal" min="0" max="100" step="any" value="${it.sell_price && it.unit_cost != null && it.unit_cost !== "" ? discOf(it.sell_price, it.unit_cost) : ""}" placeholder="%" style="min-width:76px" title="Diskon dari harga jual. Harga modal otomatis terisi" ${d}>`,
+      `<input class="it-cost" type="number" inputmode="numeric" min="0" step="any" value="${it.unit_cost ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
     ] : []),
     `<input class="it-cat" list="cat-list" value="${esc(it.category)}" placeholder="Kategori" style="min-width:110px" ${d}>`,
     `<input class="it-qi" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_invoice ?? ""}" placeholder="sama" style="min-width:70px" ${d}>`,
@@ -283,8 +284,9 @@ async function recForm(id) {
         <label>Warna <input name="gcolor" placeholder="Isi warna"></label>
         <label>Kategori <input name="gcat" list="cat-list" placeholder="Isi kategori"></label>
         <label class="full">Foto barang <input type="file" name="gphoto" accept="image/*"></label>
-        ${owner ? `<label>Harga modal (Rp) <input name="gcost" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga modal"></label>` : ""}
         <label>Harga jual (Rp) <input name="gprice" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
+        ${owner ? `<label>Diskon dari harga jual (%) <input name="gdisc" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Mis. 40"></label>
+        <label>Harga modal (Rp) <span class="muted small">otomatis, boleh diubah</span> <input name="gcost" type="number" inputmode="decimal" min="0" step="any" placeholder="Terisi dari diskon"></label>` : ""}
         ${sizeBlockHtml("Ukuran dan jumlah barang datang tiap ukuran", "Jumlah")}
       </div>`, async (f) => {
       const list = readSizeList(f);
@@ -300,7 +302,9 @@ async function recForm(id) {
       toast(`${list.length} baris ditambahkan. Tekan Simpan untuk memasukkan ke data barang dan stok`);
     }, "Tambahkan ke daftar");
     bindSizeBlock();
+    if (owner) bindCostCalc($("#modal-form"), { price: "[name=gprice]", cost: "[name=gcost]", disc: "[name=gdisc]" });
   });
+  if (owner) bindCostCalc(body, { price: ".it-price", cost: ".it-cost", disc: ".it-disc" });
   recalc();
 
   const stageSync = () => {

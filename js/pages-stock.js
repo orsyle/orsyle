@@ -265,7 +265,8 @@ async function itemForm(it, cost) {
         ? ""
         : `<label>Ukuran <input name="size" value="${esc(it.size || "")}"></label>`}
       <label>Harga jual (Rp) <input name="sell_price" type="text" inputmode="numeric" value="${it.sell_price ? Math.round(it.sell_price) : ""}"></label>
-      ${isOwner() ? `<label>Harga modal (Rp) <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>` : ""}
+      ${isOwner() ? `<label>Diskon dari harga jual (%) <input name="disc" type="text" inputmode="decimal" placeholder="Mis. 40" value="${cost != null && it.sell_price ? discOf(it.sell_price, cost) : ""}"></label>
+      <label>Harga modal (Rp) <span class="muted small">otomatis dari diskon, boleh diubah</span> <input name="cost" type="text" inputmode="numeric" value="${cost != null ? Math.round(cost) : ""}"></label>` : ""}
       <label>Batas stok menipis <input name="min_stock" type="text" inputmode="numeric" value="${it.min_stock || 0}"></label>
       ${isNew ? sizeBlockHtml() : ""}
       ${isNew ? "" : `<label class="check full"><input type="checkbox" name="active" ${it.active ? "checked" : ""}> Barang aktif (tampil di kasir)</label>`}
@@ -311,6 +312,7 @@ async function itemForm(it, cost) {
       go("produk");
     });
   bindSizeBlock();
+  if (isOwner()) bindCostCalc($("#modal-form"), { price: "[name=sell_price]", cost: "[name=cost]", disc: "[name=disc]" });
   if (!isNew && isOwner()) $("#it-del").addEventListener("click", () => { closeModal(); safe(() => deleteItem(it)); });
 }
 

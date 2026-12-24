@@ -147,6 +147,10 @@ Foto barang otomatis dikecilkan di browser sebelum diunggah: sisi terpanjang 640
 
 Semua kolom unggah file (foto barang, invoice, bukti transaksi, dll) kini berbentuk kotak putus-putus dengan ikon, nama file, dan pratinjau gambar. Di baris barang pada form PO, foto berupa kotak kecil bertanda + yang berubah jadi gambar setelah dipilih.
 
+## C14. Harga modal dari diskon (v3.16)
+
+Di form Tambah/Ubah barang, form PO (tiap baris), dan "Barang baru (foto + banyak size)": isi **Harga jual** lalu **Diskon (%)**, maka **Harga modal** otomatis = harga jual dikurangi diskon (contoh 200.000 dengan diskon 37,5% menjadi 125.000). Harga modal tetap bisa diubah langsung, dan diskonnya ikut dihitung ulang. Hanya tampil untuk Owner.
+
 ## D. Masalah umum
 
 - **Tambah karyawan gagal**: buat manual di Supabase → Authentication → Users → Add user (email `username@orsyle.local`, password = PIN 6 angka, centang Auto Confirm). Profil terbentuk otomatis sebagai staff.
