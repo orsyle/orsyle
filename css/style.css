@@ -587,3 +587,28 @@ details.more summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
 .ph-cell { display: flex; align-items: center; gap: 6px; min-width: 84px; }
 .ph-thumb { width: 38px; height: 38px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
 .ph-pick { cursor: pointer; margin: 0; }
+
+/* v3.15 - kolom unggah file yang rapi (tidak menimpa, tidak terpotong) */
+.vh { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; opacity: 0 !important; overflow: hidden; clip: rect(0 0 0 0); pointer-events: none; border: 0 !important; }
+label:has(> .dz) { position: relative; }
+.dz { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; border: 1.5px dashed var(--line); border-radius: 14px; background: transparent; cursor: pointer; transition: border-color .15s, background .15s; margin-top: 6px; flex-wrap: wrap; }
+.dz:hover { border-color: currentColor; background: rgba(127,127,127,.06); }
+.dz.has { border-style: solid; }
+.dz-ic { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: rgba(127,127,127,.12); flex: none; }
+.dz-t { display: flex; flex-direction: column; min-width: 0; flex: 1 1 140px; }
+.dz-t b { font-weight: 600; font-size: .9rem; }
+.dz-t small { color: var(--muted); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-th { display: flex; gap: 6px; }
+.dz-th img { width: 42px; height: 42px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.dz-pdf { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 8px; border: 1px solid var(--line); font-size: .7rem; font-weight: 700; }
+/* kotak foto di baris barang */
+.ph-box { position: relative; display: grid; place-items: center; width: 60px; height: 60px; border: 1.5px dashed var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; margin: 0; flex: none; background: transparent; }
+.ph-box:hover { border-color: currentColor; background: rgba(127,127,127,.06); }
+.ph-box .ph-thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; border-radius: 0; }
+.ph-box .ph-plus { display: grid; place-items: center; line-height: 1; gap: 2px; text-align: center; }
+.ph-box .ph-plus b { font-size: 1.3rem; font-weight: 500; }
+.ph-box .ph-plus small { font-size: .65rem; color: var(--muted); }
+.ph-box.has { border-style: solid; }
+.ph-box.has .ph-plus { display: none; }
+.ph-box.has:hover::after { content: "Ganti"; position: absolute; inset: auto 0 0 0; background: rgba(0,0,0,.6); color: #fff; font-size: .62rem; text-align: center; padding: 2px 0; }
+.ph-cell { display: none; }

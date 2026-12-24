@@ -96,13 +96,15 @@ const itemCells = (it = {}, owner = false, lock = false) => {
   return [
     `<input class="it-name" value="${esc(it.item_name)}" placeholder="Nama barang" ${d}>
      <input type="hidden" class="it-item" value="${esc(it.item_id || "")}">${owner ? "" : `<input type="hidden" class="it-cost" value="${it.unit_cost ?? ""}"><input type="hidden" class="it-price" value="${it.sell_price ?? ""}">`}`,
-    `<div class="ph-cell"><img class="ph-thumb" ${it.photo_path ? `src="${esc(photoUrl(it.photo_path))}"` : "hidden"} alt=""><input type="hidden" class="it-pp" value="${esc(it.photo_path || "")}">${lock ? "" : '<label class="btn small ph-pick">Foto<input type="file" accept="image/*" class="it-photo" hidden></label>'}</div>`,
+    `<input type="hidden" class="it-pp" value="${esc(it.photo_path || "")}">${lock
+      ? `<div class="ph-box ${it.photo_path ? "has" : ""}"><img class="ph-thumb" ${it.photo_path ? `src="${esc(photoUrl(it.photo_path))}"` : "hidden"} alt=""></div>`
+      : `<label class="ph-box ${it.photo_path ? "has" : ""}" title="Tekan untuk memilih foto barang"><img class="ph-thumb" ${it.photo_path ? `src="${esc(photoUrl(it.photo_path))}"` : "hidden"} alt=""><span class="ph-plus"><b>+</b><small>Foto</small></span><input type="file" accept="image/*" class="it-photo vh" data-noenh></label>`}`,
     `<input class="it-color" value="${esc(it.color)}" placeholder="Warna" style="min-width:90px" ${d}>`,
     `<input class="it-size" value="${esc(it.size)}" placeholder="Size" style="min-width:64px" ${d}>`,
     `<input class="it-qr" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_received ?? ""}" placeholder="0" style="min-width:70px" ${d}>`,
     ...(owner ? [
-      `<input class="it-cost" type="number" inputmode="numeric" min="0" step="any" value="${it.unit_cost ?? ""}" placeholder="0" style="min-width:96px" ${d}>`,
-      `<input class="it-price" type="number" inputmode="numeric" min="0" step="any" value="${it.sell_price ?? ""}" placeholder="0" style="min-width:96px" ${d}>`,
+      `<input class="it-cost" type="number" inputmode="numeric" min="0" step="any" value="${it.unit_cost ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
+      `<input class="it-price" type="number" inputmode="numeric" min="0" step="any" value="${it.sell_price ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
     ] : []),
     `<input class="it-cat" list="cat-list" value="${esc(it.category)}" placeholder="Kategori" style="min-width:110px" ${d}>`,
     `<input class="it-qi" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_invoice ?? ""}" placeholder="sama" style="min-width:70px" ${d}>`,
@@ -149,7 +151,7 @@ async function recForm(id) {
         <label class="po-only">Estimasi barang datang <input type="date" name="eta_date" value="${r.eta_date || ""}"></label>
         <label>No. surat jalan <input name="delivery_note_no" value="${esc(r.delivery_note_no)}" placeholder="Opsional"></label>
         ${owner ? `<label>Jatuh tempo pembayaran <input type="date" name="due_date" value="${r.due_date || ""}"></label>` : ""}
-        <label>Nilai sebenarnya (Rp) <input type="number" inputmode="decimal" name="actual_amount" min="0" step="any" value="${r.actual_amount ?? ""}" placeholder="Kosong = sama dengan tagihan"></label>
+        <label>Nilai sebenarnya (Rp) <input type="number" inputmode="decimal" name="actual_amount" min="0" step="any" value="${r.actual_amount ?? ""}" placeholder="Kosongkan bila sama"></label>
         <label class="full">Keterangan <textarea name="notes" rows="2" placeholder="Isi catatan bila ada">${esc(r.notes)}</textarea></label>
       </div>
     </details>
@@ -251,7 +253,7 @@ async function recForm(id) {
   const setPhoto = (tr, path) => {
     const nm = $(".it-name", tr).value.trim().toLowerCase(), cl = $(".it-color", tr).value.trim().toLowerCase();
     $$("tr", body).filter((x) => x === tr || (nm && $(".it-name", x).value.trim().toLowerCase() === nm && $(".it-color", x).value.trim().toLowerCase() === cl)).forEach((x) => {
-      $(".it-pp", x).value = path; const im = $(".ph-thumb", x); im.src = photoUrl(path); im.hidden = false;
+      $(".it-pp", x).value = path; const im = $(".ph-thumb", x); im.src = photoUrl(path); im.hidden = false; $(".ph-box", x).classList.add("has");
     });
   };
   body.addEventListener("change", (e) => {

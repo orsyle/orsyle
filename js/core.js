@@ -82,6 +82,7 @@ function show(id) {
 
 /* ---------- Ikon (garis, gaya feather) ---------- */
 const ICONS = {
+  upload: '<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5"/><path d="M4.5 15v3.2A1.8 1.8 0 0 0 6.3 20h11.4a1.8 1.8 0 0 0 1.8-1.8V15"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   truck: '<rect x="1" y="4" width="14" height="12" rx="1.5"/><path d="M15 8h4l3 3.5V16h-7z"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/>',
   file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/>',
@@ -405,3 +406,30 @@ function pickShift(shifts, now) {
   });
   return best;
 }
+
+
+/* ---------- Kolom unggah file yang rapi: semua <input type="file"> otomatis dipercantik ---------- */
+function enhanceFiles(root) {
+  (root.querySelectorAll ? root : document).querySelectorAll('input[type="file"]:not([data-noenh]):not(.vh)').forEach((inp) => {
+    inp.classList.add("vh");
+    const multi = inp.multiple, img = /image/.test(inp.accept || "") && !/pdf/.test(inp.accept || "");
+    const dz = document.createElement("span");
+    dz.className = "dz";
+    dz.innerHTML = `<span class="dz-ic">${icon("upload", 20)}</span><span class="dz-t"><b>${multi ? "Pilih file (boleh lebih dari satu)" : "Pilih file"}</b><small class="dz-n">${img ? "Foto" : "Foto atau PDF"}, belum ada yang dipilih</small></span><span class="dz-th"></span>`;
+    inp.after(dz);
+    inp.addEventListener("change", () => {
+      const fs = [...inp.files], n = dz.querySelector(".dz-n"), th = dz.querySelector(".dz-th");
+      th.innerHTML = "";
+      dz.classList.toggle("has", fs.length > 0);
+      if (!fs.length) { n.textContent = `${img ? "Foto" : "Foto atau PDF"}, belum ada yang dipilih`; return; }
+      n.textContent = fs.length === 1 ? fs[0].name : `${fs.length} file dipilih`;
+      fs.slice(0, 5).forEach((f) => {
+        if (/^image\//.test(f.type)) { const i = document.createElement("img"); i.src = URL.createObjectURL(f); i.onload = () => URL.revokeObjectURL(i.src); th.appendChild(i); }
+        else { const t = document.createElement("span"); t.className = "dz-pdf"; t.textContent = "PDF"; th.appendChild(t); }
+      });
+    });
+  });
+}
+document.addEventListener("DOMContentLoaded", () => {
+  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && enhanceFiles(n)))).observe(document.body, { childList: true, subtree: true });
+});

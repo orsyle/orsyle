@@ -143,6 +143,10 @@ Folder utama `Orsyle System` berisi: `1. Foto Produk`, `2. Invoice Brand & Ongki
 
 Foto barang otomatis dikecilkan di browser sebelum diunggah: sisi terpanjang 640 px, format WebP (JPEG bila browser tidak mendukung), target maksimal 45 KB. Foto biasa biasanya 15 sampai 40 KB. Dengan ukuran ini 1 GB Supabase muat sekitar 25.000 foto.
 
+## C13. Kolom unggah file yang rapi (v3.15)
+
+Semua kolom unggah file (foto barang, invoice, bukti transaksi, dll) kini berbentuk kotak putus-putus dengan ikon, nama file, dan pratinjau gambar. Di baris barang pada form PO, foto berupa kotak kecil bertanda + yang berubah jadi gambar setelah dipilih.
+
 ## D. Masalah umum
 
 - **Tambah karyawan gagal**: buat manual di Supabase → Authentication → Users → Add user (email `username@orsyle.local`, password = PIN 6 angka, centang Auto Confirm). Profil terbentuk otomatis sebagai staff.
