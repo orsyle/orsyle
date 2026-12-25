@@ -1,4 +1,4 @@
-# Orsyle System v3.25 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.26 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -137,7 +137,7 @@ Setelah update: jalankan lagi `supabase/schema.sql` (membuat kolom foto dan temp
 
 ## C11. Struktur folder Google Drive
 
-Folder utama `Orsyle System` berisi: `1. Foto Produk`, `2. Invoice Brand & Ongkir`, dan `3. Bukti Transaksi` (isinya `Pembayaran ke Brand` dan `Kas Masuk Keluar`). Di dalam tiap folder ada folder per bulan (2026-12, dst). Jalankan fungsi `siapkanFolder` sekali di Apps Script agar semua folder langsung dibuat. Invoice ongkir diunggah di kolom "invoice dari brand" pada form PO (boleh pilih beberapa file sekaligus).
+Folder utama `Orsyle System` berisi: `1. Foto Produk`, `2. Invoice Brand & Merch`, `3. Bukti Transaksi` (isinya `Pembayaran ke Brand` dan `Kas Masuk Keluar`), `4. Surat Jalan Kedatangan Barang`, `5. Ongkir`, dan `6. Bayar Ongkir`. Di dalam tiap folder ada folder per bulan (2026-12, dst). Jalankan fungsi `siapkanFolder` sekali di Apps Script agar semua folder langsung dibuat. Setiap file otomatis masuk ke folder sesuai jenisnya.
 
 ## C12. Kompres foto barang (v3.13)
 
@@ -260,7 +260,7 @@ Nama file di Google Drive sekarang dibuat otomatis dari data yang diisi di web O
 - **Jalankan ulang `supabase/schema.sql`** (menambah kolom `transactions.receipt_id`).
 - Di form PO / Barang Datang (khusus Owner) ada kartu **Ongkir (opsional)**: isi jumlah, pilih rekening pembayar, lalu unggah foto/PDF bukti. Tersimpan bersama tombol **Simpan**.
 - Ongkir otomatis menjadi pengeluaran di Mutasi Kas & Bank dan laporan dengan akun **5-1200 Biaya Angkut Pembelian** (masuk Harga Pokok Penjualan), pada tanggal kedatangan/PO.
-- Bukti ongkir tersimpan di folder Drive "2. Invoice Brand & Ongkir" dengan nama `Bukti ongkir Brand No Tanggal`. Apps Script tidak berubah.
+- Bukti ongkir tersimpan di folder Drive "5. Ongkir" dengan nama `Bukti ongkir Brand No Tanggal`. Apps Script tidak berubah.
 - Saat PO dibuka lagi, ongkir yang sudah dicatat tampil dengan tombol Lihat bukti dan Hapus. Boleh menambah ongkir lain (mis. ongkir tambahan) kapan saja.
 - Jika akun 5-1200 dinonaktifkan/dihapus di Daftar Akun, aktifkan lagi agar ongkir bisa tersimpan.
 
@@ -279,3 +279,17 @@ Pilihan kategori di PO/Barang Datang, Tambah Barang, dan pengajuan barang: Tees,
 ### C23. Ukuran cukup dengan Enter (v3.25)
 
 Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang): ketik ukuran → Enter → ketik jumlah → Enter, dan baris ukuran berikutnya otomatis muncul. Enter tidak lagi menyimpan form secara tidak sengaja. Tidak ada perubahan database.
+
+### C24. Folder Drive per jenis berkas (v3.26)
+
+| Jenis berkas | Folder Drive |
+|---|---|
+| Foto barang | 1. Foto Produk |
+| Invoice brand / merch | 2. Invoice Brand & Merch |
+| Bukti transfer ke brand | 3. Bukti Transaksi / Pembayaran ke Brand |
+| Bukti uang masuk/keluar (kas) | 3. Bukti Transaksi / Kas Masuk Keluar |
+| Surat jalan kedatangan barang (kolom baru di form PO/Barang Datang) | 4. Surat Jalan Kedatangan Barang |
+| Bukti ongkir (nota/resi) | 5. Ongkir |
+| Bukti transfer ongkir | 6. Bayar Ongkir |
+
+**Wajib:** tempel ulang `apps-script/Code.gs` ke Apps Script, lalu Deploy > Manage deployments > Edit > Version: New version > Deploy (URL tetap sama), dan jalankan `siapkanFolder` sekali. Tanpa ini, unggahan ke Drive ditolak ("Kategori tidak dikenal"). Folder lama "2. Invoice Brand & Ongkir" tidak dihapus; file lama tetap di sana. Tidak ada perubahan database.

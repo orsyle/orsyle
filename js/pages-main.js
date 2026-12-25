@@ -67,7 +67,11 @@ async function uploadDocument({ type, date, receiptId, trxId, paymentId, note, f
     return { reused: true };
   }
   if (useDrive()) {
-    const up = await driveCall({ action: "upload", category: type, month: date.slice(0, 7), name: file.name, mime: file.type, data: await toBase64(file) });
+    // folder Drive menurut jenis berkas: invoice, bukti bayar brand, surat jalan datang, ongkir, bayar ongkir, kas
+    const driveCat = type === "surat_jalan"
+      ? (note === "ongkir" ? "ongkir" : note === "surat_jalan_datang" ? "surat_jalan_datang" : "invoice_brand")
+      : type === "bukti_bayar" && note === "ongkir_tf" ? "bayar_ongkir" : type;
+    const up = await driveCall({ action: "upload", category: driveCat, month: date.slice(0, 7), name: file.name, mime: file.type, data: await toBase64(file) });
     const ins = await sb.from("documents").insert({ ...base, file_path: DRIVE_PREFIX + up.id, drive_id: up.id, storage: "drive" });
     if (ins.error) { try { await driveCall({ action: "delete", id: up.id }); } catch (e) {} throw new Error(ins.error.message); }
     return {};

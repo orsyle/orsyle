@@ -187,12 +187,13 @@ async function recForm(id) {
   /* invoice brand + bukti transaksi: satu kartu, satu tombol simpan */
   const typesAllowed = ["surat_jalan"];
   const docLabel = { surat_jalan: "Invoice brand", bukti_bayar: "Bukti transaksi" };
-  const docsCard = card("Invoice brand", "Foto atau PDF, maks 10 MB per file. Boleh lebih dari satu file. Tersimpan saat menekan tombol Simpan. Bukti transfer diunggah di kartu Pembayaran",
+  const docsCard = card("Invoice brand & surat jalan", "Foto atau PDF, maks 10 MB per file. Boleh lebih dari satu file. Tersimpan saat menekan tombol Simpan. Bukti transfer diunggah di kartu Pembayaran",
     `${docs.length ? tbl([{ h: "Jenis" }, { h: "Tanggal" }, { h: "File", cls: "wrap" }, { h: "" }],
-      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${d.note === "ongkir" ? "Bukti ongkir" : d.note === "ongkir_tf" ? "Transfer ongkir" : docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
+      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${d.note === "ongkir" ? "Bukti ongkir" : d.note === "ongkir_tf" ? "Transfer ongkir" : d.note === "surat_jalan_datang" ? "Surat jalan" : docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
         `<div class="row"><button type="button" class="btn small" data-view="${d.id}">Lihat</button>${owner ? `<button type="button" class="btn small danger" data-deldoc="${d.id}">Hapus</button>` : ""}</div>`])) : ""}
     <div class="fgrid mt">
       <label>Foto / PDF invoice dari brand <input type="file" id="f-inv" accept="image/*,application/pdf" multiple></label>
+      <label>Foto / PDF surat jalan kedatangan barang <input type="file" id="f-sj" accept="image/*,application/pdf" multiple></label>
     </div><p class="muted small">Boleh dikosongkan dan diunggah nanti.</p>`);
 
   /* ongkir: satu kolom jumlah, satu pilihan rekening, satu bukti. Masuk otomatis ke kas & laporan */
@@ -421,14 +422,14 @@ async function recForm(id) {
         if (items.length) unwrap(await sb.from("goods_receipt_items").delete().in("id", items.map((x) => x.id)));
       }
       // file: invoice brand & bukti transaksi (opsional)
-      const files = [["surat_jalan", $("#f-inv")]];
+      const files = [["surat_jalan", $("#f-inv"), null, "Invoice"], ["surat_jalan", $("#f-sj"), "surat_jalan_datang", "Surat jalan"]];
       const fails = [];
-      for (const [type, inp] of files) {
+      for (const [type, inp, fnote, fname] of files) {
         if (!inp) continue;
         const fl = Array.from(inp.files || []);
         for (const [k, file] of fl.entries()) {
-          const label = `${type === "surat_jalan" ? "Invoice" : "Bukti transaksi"} ${head.brand} ${head.invoice_no || head.po_no || ""} ${head.receipt_date}`;
-          try { await uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: null, file, label, n: k + 1, total: fl.length }); }
+          const label = `${fname} ${head.brand} ${head.invoice_no || head.po_no || ""} ${head.receipt_date}`;
+          try { await uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: fnote, file, label, n: k + 1, total: fl.length }); }
           catch (e) { fails.push(`${file.name}: ${e.message}`); }
         }
       }

@@ -10,15 +10,20 @@ var ROOT_FOLDER_NAME = "Orsyle System";
 
 var CATEGORIES = {
   foto_barang: "1. Foto Produk",
-  surat_jalan: "2. Invoice Brand & Ongkir",
+  invoice_brand: "2. Invoice Brand & Merch",
   bukti_bayar: "3. Bukti Transaksi/Pembayaran ke Brand",
-  bukti_transaksi: "3. Bukti Transaksi/Kas Masuk Keluar"
+  bukti_transaksi: "3. Bukti Transaksi/Kas Masuk Keluar",
+  surat_jalan_datang: "4. Surat Jalan Kedatangan Barang",
+  ongkir: "5. Ongkir",
+  bayar_ongkir: "6. Bayar Ongkir",
+  surat_jalan: "2. Invoice Brand & Merch"   // nama lama, tetap diterima
 };
 
 // JALANKAN SEKALI dari editor (pilih fungsi "siapkanFolder" lalu Run) agar semua folder langsung dibuat di Drive Anda
 function siapkanFolder() {
   var bulan = Utilities.formatDate(new Date(), "Asia/Jakarta", "yyyy-MM");
-  Object.keys(CATEGORIES).forEach(function (k) { catFolder_(CATEGORIES[k], bulan); });
+  var dibuat = {};
+  Object.keys(CATEGORIES).forEach(function (k) { if (!dibuat[CATEGORIES[k]]) { dibuat[CATEGORIES[k]] = 1; catFolder_(CATEGORIES[k], bulan); } });
   Logger.log("Folder siap di Drive: " + ROOT_FOLDER_NAME);
 }
 // "3. Bukti Transaksi/Kas Masuk Keluar" -> folder bersarang, lalu folder bulan
