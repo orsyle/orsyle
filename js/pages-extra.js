@@ -310,7 +310,7 @@ function askNewItem() {
     <div class="fgrid">
       <label class="full">Nama barang <input name="name" required placeholder="Isi nama barang"></label>
       <label>Brand <input name="brand" placeholder="Isi brand"></label>
-      <label>Kategori <input name="category" placeholder="Isi kategori"></label>
+      <label>Kategori <input name="category" list="cat-list" placeholder="Pilih atau isi kategori">${catDatalist()}</label>
       <label>Warna <input name="color" placeholder="Isi warna"></label>
       <label>Harga jual (Rp) <input name="price" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
       ${sizeBlockHtml()}

@@ -5,7 +5,10 @@
    Invoice brand & bukti transaksi diunggah di form yang sama (tidak ada menu bukti terpisah).
    Barang masuk stok = Qty Diterima - Defect.
    ===================================================================== */
-const CATEGORIES = ["Tees", "Hoodie", "Pants", "Shirt", "Bag", "Ring", "Necklace", "Shoes", "Wallet", "Belt", "Tumbler", "Sandal", "Sunglasses"];
+const BASE_CATS = ["Tees", "Footwear", "Watches", "Hoodie&Jacket", "Bag", "Shirt", "Pants", "Accesories", "Headwear", "Vinyl"];
+// Merchandise Band bisa diperinci: "Merchandise Band - Tees", dst. Kategori lain boleh diketik sendiri
+const CATEGORIES = [...BASE_CATS, "MerchandiseBand", ...BASE_CATS.filter((c) => c !== "Vinyl").map((c) => "Merchandise Band - " + c)];
+const catDatalist = () => `<datalist id="cat-list">${CATEGORIES.map((c) => `<option value="${c}">`).join("")}</datalist>`;
 
 /* status pembayaran: Belum bayar / DP / Lunas */
 function payStatus(due, paid) {
@@ -107,7 +110,7 @@ const itemCells = (it = {}, owner = false, lock = false) => {
       `<input class="it-disc" type="number" inputmode="decimal" min="0" max="100" step="any" value="${it.sell_price && it.unit_cost != null && it.unit_cost !== "" ? discOf(it.sell_price, it.unit_cost) : ""}" placeholder="%" style="min-width:76px" title="Diskon dari harga jual. Harga modal otomatis terisi" ${d}>`,
       `<input class="it-cost" type="number" inputmode="numeric" min="0" step="any" value="${it.unit_cost ?? ""}" placeholder="0" style="min-width:120px" ${d}>`,
     ] : []),
-    `<input class="it-cat" list="cat-list" value="${esc(it.category)}" placeholder="Kategori" style="min-width:110px" ${d}>`,
+    `<input class="it-cat" list="cat-list" value="${esc(it.category)}" placeholder="Pilih / isi" style="min-width:150px" ${d}>`,
     `<input class="it-qi" type="number" inputmode="numeric" min="0" step="1" value="${it.qty_invoice ?? ""}" placeholder="sama" style="min-width:70px" ${d}>`,
     `<b class="it-diff">0</b>`,
     `<input class="it-df" type="number" inputmode="numeric" min="0" step="1" value="${it.defect_qty || ""}" placeholder="0" style="min-width:64px" ${d}>`,
@@ -115,6 +118,16 @@ const itemCells = (it = {}, owner = false, lock = false) => {
     lock ? "" : `<div class="row"><button type="button" class="btn small" data-act="dup" title="Duplikat baris (untuk size lain)">Duplikat</button><button type="button" class="btn small danger" data-act="del">Hapus</button></div>`,
   ];
 };
+
+/* bukti ongkir: nota/resi (note "ongkir") dan bukti transfer ongkir (note "ongkir_tf") */
+async function uploadFreightProofs(rid, trxId, date, ref, nota, tf, fails) {
+  for (const [list, type, note, nm] of [[nota, "surat_jalan", "ongkir", "Bukti ongkir"], [tf, "bukti_bayar", "ongkir_tf", "Bukti transfer ongkir"]]) {
+    for (const [k, file] of list.entries()) {
+      try { await uploadDocument({ type, date, receiptId: rid, trxId, note, file, label: `${nm} ${ref} ${date}`, n: k + 1, total: list.length }); }
+      catch (e) { fails.push(`${file.name}: ${e.message}`); }
+    }
+  }
+}
 
 async function recForm(id) {
   const owner = isOwner(), isNew = id === "new";
@@ -172,15 +185,14 @@ async function recForm(id) {
     <p class="muted small">Satu baris = satu barang + satu warna + satu size. Untuk size lain tekan <b>Duplikat</b>. Barang yang sudah ada otomatis bertambah stoknya, barang baru otomatis dibuat.${owner ? " Harga modal dan harga jual kosong = tidak diubah." : ""}</p>`;
 
   /* invoice brand + bukti transaksi: satu kartu, satu tombol simpan */
-  const typesAllowed = owner ? ["surat_jalan", "bukti_bayar"] : ["surat_jalan"];
+  const typesAllowed = ["surat_jalan"];
   const docLabel = { surat_jalan: "Invoice brand", bukti_bayar: "Bukti transaksi" };
-  const docsCard = card("Invoice brand & bukti transaksi", "Foto atau PDF, maks 10 MB per file. Boleh lebih dari satu file. Tersimpan saat menekan tombol Simpan",
+  const docsCard = card("Invoice brand", "Foto atau PDF, maks 10 MB per file. Boleh lebih dari satu file. Tersimpan saat menekan tombol Simpan. Bukti transfer diunggah di kartu Pembayaran",
     `${docs.length ? tbl([{ h: "Jenis" }, { h: "Tanggal" }, { h: "File", cls: "wrap" }, { h: "" }],
-      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${d.note === "ongkir" ? "Bukti ongkir" : docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
+      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${d.note === "ongkir" ? "Bukti ongkir" : d.note === "ongkir_tf" ? "Transfer ongkir" : docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
         `<div class="row"><button type="button" class="btn small" data-view="${d.id}">Lihat</button>${owner ? `<button type="button" class="btn small danger" data-deldoc="${d.id}">Hapus</button>` : ""}</div>`])) : ""}
     <div class="fgrid mt">
       <label>Foto / PDF invoice dari brand <input type="file" id="f-inv" accept="image/*,application/pdf" multiple></label>
-      ${owner ? `<label>Foto / PDF bukti transaksi (transfer / bayar) <input type="file" id="f-pay" accept="image/*,application/pdf" multiple></label>` : ""}
     </div><p class="muted small">Boleh dikosongkan dan diunggah nanti.</p>`);
 
   /* ongkir: satu kolom jumlah, satu pilihan rekening, satu bukti. Masuk otomatis ke kas & laporan */
@@ -192,11 +204,12 @@ async function recForm(id) {
       `${freights.length ? tbl([{ h: "Tanggal" }, { h: "Ongkir", cls: "right" }, { h: "Rekening" }, { h: "Bukti" }, { h: "" }],
         freights.map((t) => [fmtDate(t.trx_date), rp(t.amount), esc(accN(t.account_id)),
           proofF(t).length ? proofF(t).map((d) => `<button type="button" class="btn small" data-view="${d.id}">Lihat</button>`).join(" ") : '<span class="muted small">Belum ada</span>',
-          `<button type="button" class="btn small danger" data-delfreight="${t.id}">Hapus</button>`])) : ""}
+          `<div class="row"><button type="button" class="btn small" data-addfproof="${t.id}">+ Bukti</button><button type="button" class="btn small danger" data-delfreight="${t.id}">Hapus</button></div>`])) : ""}
       <div class="fgrid mt" id="fr-box">
         <label>Jumlah ongkir (Rp) <input type="number" inputmode="decimal" id="fr-amt" min="0" step="any" placeholder="Isi jumlah ongkir"></label>
         <label>Dibayar dari rekening <select id="fr-acc">${accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.kind === "cash" ? "Kas" : "Bank"})</option>`).join("")}</select></label>
-        <label class="full">Foto / PDF bukti ongkir <input type="file" id="fr-file" accept="image/*,application/pdf" multiple></label>
+        <label>Bukti ongkir (nota / resi) <input type="file" id="fr-file" accept="image/*,application/pdf" multiple></label>
+        <label>Bukti transfer ongkir <input type="file" id="fr-tf" accept="image/*,application/pdf" multiple></label>
       </div><p class="muted small">Tersimpan saat menekan tombol Simpan. Kosongkan jumlah bila tidak ada ongkir.</p>`);
   }
 
@@ -213,12 +226,23 @@ async function recForm(id) {
   }
 
   let payCard = "";
+  if (owner && isNew) {
+    payCard = card("Pembayaran ke brand", "Pilih Lunas bila sudah transfer penuh. Tidak perlu membuka halaman lain. Otomatis masuk Mutasi Kas & Bank dan status berubah menjadi Lunas",
+      `<div class="fgrid">
+        <label>Status pembayaran <select id="qp-kind"><option value="">Belum dibayar</option><option value="pelunasan">Lunas (bayar penuh)</option><option value="dp">DP (bayar sebagian)</option></select></label>
+        <label class="qp-on hidden">Jumlah dibayar (Rp) <input type="number" inputmode="decimal" id="qp-amt" min="1" step="any" placeholder="Isi jumlah yang dibayar"></label>
+        <label class="qp-on hidden">Tanggal bayar <input type="date" id="qp-date" value="${today()}"></label>
+        <label class="qp-on hidden">Dibayar dari rekening <select id="qp-acc">${accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.kind === "cash" ? "Kas" : "Bank"})</option>`).join("")}</select></label>
+        <label class="qp-on hidden full">Foto / PDF bukti transfer <input type="file" id="qp-file" accept="image/*,application/pdf" multiple></label>
+      </div><p class="muted small qp-on hidden" id="qp-hint"></p>`);
+  }
   if (owner && !isNew) {
     const due = Calc.actualAmount(r), paidSum = pays.reduce((s, p) => s + Number(p.amount), 0), rest = due - paidSum;
     const accName = (aid) => (accounts.find((a) => a.id === aid) || {}).name || "-";
     const st = payStatus(due, paidSum);
     const KIND_PAY = { dp: "DP", cicilan: "Cicilan", pelunasan: "Pelunasan" };
     const proofOf = (p) => docs.filter((d) => d.payment_id === p.id);
+    const orphans = docs.filter((d) => d.doc_type === "bukti_bayar" && !d.payment_id && !d.trx_id);
     payCard = card("Pembayaran ke brand / merch band", "DP atau cicilan boleh berkali-kali. Otomatis masuk Mutasi Kas & Bank dan tampil di Dashboard sebagai sisa pembayaran",
       `<div class="grid g3 mb">
         ${stat("Total PO / tagihan", rp(due), `<span class="badge ${st.cls}">${st.label}</span>`, "file")}${stat("Sudah dibayar", rp(paidSum), due ? Math.round((paidSum / due) * 100) + "% dari total" : "", "cash")}${stat("Sisa pembayaran", rp(Math.max(rest, 0)), rest <= 0.5 ? "<b>Lunas</b>" : "Belum lunas", "wallet")}
@@ -230,13 +254,15 @@ async function recForm(id) {
         { empty: "Belum ada pembayaran." })}
       <form id="pay-form" class="mt">
         <div class="fgrid">
-          <label>Jenis pembayaran <select name="pay_kind"><option value="dp" ${paidSum <= 0 && rest > 0 ? "selected" : ""}>DP</option><option value="cicilan" ${paidSum > 0 && rest > 0 ? "selected" : ""}>Cicilan</option><option value="pelunasan">Pelunasan</option></select></label>
+          <label>Jenis pembayaran <select name="pay_kind"><option value="pelunasan" selected>Lunas (bayar sisa)</option><option value="dp">DP</option><option value="cicilan">Cicilan</option></select></label>
           <label>Tanggal bayar <input type="date" name="pay_date" value="${today()}" required></label>
-          <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" value="${paidSum > 0 && rest > 0 ? Math.round(rest) : ""}" required placeholder="Isi jumlah yang dibayar"></label>
+          <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" value="${rest > 0 ? Math.round(rest) : ""}" required placeholder="Isi jumlah yang dibayar"></label>
           <label>Dibayar dari rekening
             <select name="account_id" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.kind === "cash" ? "Kas" : "Bank"})</option>`).join("")}</select></label>
           <label>Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
-          <label>Bukti transfer / bayar <input type="file" name="file" accept="image/*,application/pdf"></label>
+          <label class="full">Bukti transfer / bayar ${orphans.length ? "(baru)" : ""} <input type="file" name="file" accept="image/*,application/pdf" multiple></label>
+          ${orphans.length ? `<div class="full"><b class="small">Bukti yang sudah pernah diunggah untuk PO ini. Centang untuk dipakai sebagai bukti pembayaran ini</b>
+            ${orphans.map((d) => `<label class="chk"><input type="checkbox" name="useproof" value="${d.id}" checked> ${esc(d.file_name)} <button type="button" class="btn small" data-view="${d.id}">Lihat</button></label>`).join("")}</div>` : ""}
         </div>
         <button class="btn dark" type="submit">Catat pembayaran</button>
       </form>`);
@@ -303,7 +329,7 @@ async function recForm(id) {
       <div class="fgrid">
         <label class="full">Nama barang <input name="gname" required placeholder="Isi nama barang"></label>
         <label>Warna <input name="gcolor" placeholder="Isi warna"></label>
-        <label>Kategori <input name="gcat" list="cat-list" placeholder="Isi kategori"></label>
+        <label>Kategori <input name="gcat" list="cat-list" placeholder="Pilih atau isi kategori"></label>
         <label class="full">Foto barang <input type="file" name="gphoto" accept="image/*"></label>
         <label>Harga jual (Rp) <input name="gprice" type="number" inputmode="decimal" min="0" step="any" placeholder="Isi harga jual"></label>
         ${owner ? `<label>Diskon dari harga jual (%) <input name="gdisc" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Mis. 40"></label>
@@ -348,6 +374,18 @@ async function recForm(id) {
   });
   $("#btn-back").addEventListener("click", () => { state.recView = null; go("barang"); });
 
+  if ($("#qp-kind")) {
+    const dueNow = () => { const a = $('#rec-form [name="actual_amount"]').value; return Number(a !== "" ? a : $('#rec-form [name="invoice_amount"]').value || 0); };
+    const qpSync = () => {
+      const k = $("#qp-kind").value;
+      $$(".qp-on").forEach((e) => e.classList.toggle("hidden", !k));
+      if (k === "pelunasan") $("#qp-amt").value = Math.round(dueNow()) || "";
+      if (k === "dp") $("#qp-amt").value = "";
+      $("#qp-hint").textContent = k === "pelunasan" ? "Jumlah mengikuti Total tagihan. Ubah total tagihan lalu pilih ulang bila berubah." : k === "dp" ? "Sisa pembayaran bisa dicatat nanti saat PO dibuka lagi." : "";
+    };
+    $("#qp-kind").addEventListener("change", qpSync);
+    $('#rec-form [name="invoice_amount"]').addEventListener("input", () => { if ($("#qp-kind").value === "pelunasan") $("#qp-amt").value = Math.round(dueNow()) || ""; });
+  }
   $("#btn-save").addEventListener("click", () =>
     safe(async () => {
       const form = $("#rec-form");
@@ -365,6 +403,13 @@ async function recForm(id) {
       const frAmt = owner ? Number(($("#fr-amt") || {}).value || 0) : 0;
       if (frAmt < 0) throw new Error("Jumlah ongkir tidak boleh minus");
       if (frAmt > 0 && !$("#fr-acc").value) throw new Error("Pilih rekening untuk membayar ongkir");
+      const qpKind = owner && isNew ? $("#qp-kind").value : "";
+      let qpAmt = 0;
+      if (qpKind) {
+        qpAmt = Number($("#qp-amt").value || 0);
+        if (!(qpAmt > 0)) throw new Error("Isi jumlah yang dibayar, atau pilih Belum dibayar");
+        if (!$("#qp-acc").value) throw new Error("Pilih rekening pembayaran");
+      }
       const rows = readRows().filter((x) => x.item_name);
       const bad = rows.find((x) => x.defect_qty > x.qty_received);
       if (bad) throw new Error(`"${bad.item_name}": jumlah defect tidak boleh melebihi qty diterima`);
@@ -376,7 +421,7 @@ async function recForm(id) {
         if (items.length) unwrap(await sb.from("goods_receipt_items").delete().in("id", items.map((x) => x.id)));
       }
       // file: invoice brand & bukti transaksi (opsional)
-      const files = [["surat_jalan", $("#f-inv")], ["bukti_bayar", $("#f-pay")]];
+      const files = [["surat_jalan", $("#f-inv")]];
       const fails = [];
       for (const [type, inp] of files) {
         if (!inp) continue;
@@ -387,6 +432,15 @@ async function recForm(id) {
           catch (e) { fails.push(`${file.name}: ${e.message}`); }
         }
       }
+      // pembayaran langsung (PO baru): lunas / DP + bukti transfer
+      if (qpKind) {
+        const pay = unwrap(await sb.from("receipt_payments").insert({ receipt_id: rid, pay_date: $("#qp-date").value || head.receipt_date, pay_kind: qpKind, amount: qpAmt, account_id: $("#qp-acc").value }).select().single());
+        const pf2 = Array.from($("#qp-file").files || []);
+        for (const [k, file] of pf2.entries()) {
+          try { await uploadDocument({ type: "bukti_bayar", date: $("#qp-date").value || head.receipt_date, receiptId: rid, paymentId: pay.id, note: null, file, label: `Bukti bayar ${head.brand} ${head.invoice_no || head.po_no || ""} ${qpKind} ${$("#qp-date").value}`, n: k + 1, total: pf2.length }); }
+          catch (e) { fails.push(`${file.name}: ${e.message}`); }
+        }
+      }
       // ongkir: catat sebagai pengeluaran kas + simpan bukti
       if (frAmt > 0) {
         const ref = head.invoice_no || head.po_no || "";
@@ -394,11 +448,7 @@ async function recForm(id) {
           trx_date: head.receipt_date, account_id: $("#fr-acc").value, coa_code: "5-1200", direction: "out", amount: frAmt,
           description: `Ongkir ${head.brand} ${ref}`.trim(), receipt_id: rid,
         }).select().single());
-        const ff = Array.from(($("#fr-file") || {}).files || []);
-        for (const [k, file] of ff.entries()) {
-          try { await uploadDocument({ type: "surat_jalan", date: head.receipt_date, receiptId: rid, trxId: trx.id, note: "ongkir", file, label: `Bukti ongkir ${head.brand} ${ref} ${head.receipt_date}`, n: k + 1, total: ff.length }); }
-          catch (e) { fails.push(`${file.name}: ${e.message}`); }
-        }
+        await uploadFreightProofs(rid, trx.id, head.receipt_date, `${head.brand} ${ref}`, Array.from($("#fr-file").files || []), Array.from($("#fr-tf").files || []), fails);
       }
       // salinan foto ke Drive memakai nama barang yang diisi di form
       const sentPhoto = new Set();
@@ -427,20 +477,36 @@ async function recForm(id) {
   });
 
   const pf = $("#pay-form");
+  if (pf) {
+    const restNow = Math.max(0, Math.round(Calc.actualAmount(r) - pays.reduce((s, p) => s + Number(p.amount), 0)));
+    pf.pay_kind.addEventListener("change", () => { pf.amount.value = pf.pay_kind.value === "pelunasan" && restNow > 0 ? restNow : ""; });
+  }
   if (pf) pf.addEventListener("submit", (e) => {
     e.preventDefault();
     safe(async () => {
       const f = new FormData(pf);
       const pay = unwrap(await sb.from("receipt_payments").insert({ receipt_id: id, pay_date: f.get("pay_date"), pay_kind: f.get("pay_kind"), amount: Number(f.get("amount")), account_id: f.get("account_id"), note: f.get("note").trim() || null }).select().single());
-      const file = f.get("file");
-      if (file && file.size) {
-        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, paymentId: pay.id, note: null, file, label: `Bukti bayar ${r.brand} ${r.invoice_no || r.po_no || ""} ${f.get("pay_kind")} ${f.get("pay_date")}` }); }
+      const used = f.getAll("useproof");
+      if (used.length) unwrap(await sb.from("documents").update({ payment_id: pay.id }).in("id", used));
+      const fl = Array.from($("#pay-form [name=file]").files || []).filter((x) => x.size);
+      for (const [k, file] of fl.entries()) {
+        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, paymentId: pay.id, note: null, file, label: `Bukti bayar ${r.brand} ${r.invoice_no || r.po_no || ""} ${f.get("pay_kind")} ${f.get("pay_date")}`, n: k + 1, total: fl.length }); }
         catch (err) { toast("Pembayaran tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("barang"); return; }
       }
       toast("Pembayaran dicatat");
       go("barang");
     });
   });
+  $$("[data-addfproof]").forEach((b) => b.addEventListener("click", () => {
+    const t = freights.find((x) => x.id === b.dataset.addfproof);
+    openModal("Tambah bukti ongkir", `<div class="fgrid"><label class="full">Bukti ongkir (nota / resi) <input type="file" name="nota" accept="image/*,application/pdf" multiple></label>
+      <label class="full">Bukti transfer ongkir <input type="file" name="tf" accept="image/*,application/pdf" multiple></label></div>`, async (fd) => {
+      const fails = [];
+      await uploadFreightProofs(id, t.id, t.trx_date, `${r.brand} ${r.invoice_no || r.po_no || ""}`, fd.getAll("nota").filter((x) => x.size), fd.getAll("tf").filter((x) => x.size), fails);
+      if (fails.length) throw new Error(fails.join("; "));
+      toast("Bukti ditambahkan"); go("barang");
+    }, "Unggah");
+  }));
   $$("[data-delfreight]").forEach((b) => b.addEventListener("click", () => {
     if (!confirm("Hapus ongkir ini beserta buktinya? Pengeluaran kasnya ikut terhapus.")) return;
     safe(async () => {

@@ -233,12 +233,28 @@ function sizeRowHtml(size = "", stock = "", ph = "Stok awal") {
   return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="${esc(ph)}" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
 }
 function sizeBlockHtml(title = "Ukuran dan stok awal tiap ukuran", ph = "Stok awal") {
-  return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">${title}</div><div id="sz-list" data-ph="${esc(ph)}">${sizeRowHtml("", "", ph)}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran.</p></div>`;
+  return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">${title}</div><div id="sz-list" data-ph="${esc(ph)}">${sizeRowHtml("", "", ph)}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran. Tips: ketik ukuran, tekan Enter, isi jumlah, tekan Enter untuk ukuran berikutnya.</p></div>`;
 }
 function bindSizeBlock() {
   const list = $("#sz-list");
   if (!list) return;
   $("#sz-add").addEventListener("click", () => { list.insertAdjacentHTML("beforeend", sizeRowHtml("", "", list.dataset.ph || "Stok awal")); const i = $$("input[name=sz_name]", list); i[i.length - 1].focus(); });
+  // Enter: ukuran → jumlah → baris ukuran baru (tidak perlu klik tombol)
+  list.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    const inp = e.target.closest("input");
+    if (!inp) return;
+    e.preventDefault();
+    const row = inp.closest(".sz-row");
+    if (inp.name === "sz_name") { row.querySelector("[name=sz_stock]").focus(); return; }
+    if (!row.querySelector("[name=sz_name]").value.trim() && !inp.value.trim()) return;
+    let nxt = row.nextElementSibling;
+    if (!nxt) {
+      list.insertAdjacentHTML("beforeend", sizeRowHtml("", "", list.dataset.ph || "Stok awal"));
+      nxt = list.lastElementChild;
+    }
+    nxt.querySelector("[name=sz_name]").focus();
+  });
   list.addEventListener("click", (e) => {
     const b = e.target.closest("[data-szdel]");
     if (!b) return;
@@ -263,7 +279,7 @@ async function itemForm(it, cost) {
       <label class="full">Nama barang <input name="name" required value="${esc(it.name)}" placeholder="Isi nama barang"></label>
       <label class="full">Foto barang (otomatis dikompres, berlaku untuk semua size) ${it.photo_path ? `<img class="ph-prev" src="${photoUrl(it.photo_path)}" alt="">` : ""}<input type="file" name="photo" accept="image/*"></label>
       <label>Brand <input name="brand" list="dl-brand" value="${esc(it.brand || "")}"></label>
-      <label>Kategori <input name="category" value="${esc(it.category || "")}" placeholder="Isi kategori"></label>
+      <label>Kategori <input name="category" list="cat-list" value="${esc(it.category || "")}" placeholder="Pilih atau isi kategori">${catDatalist()}</label>
       <label>Warna <input name="color" value="${esc(it.color || "")}"></label>
       ${isNew
         ? ""
@@ -373,7 +389,7 @@ PAGES.opname = async function () {
       <form id="op-new" class="fgrid">
         <label>Nama sesi <input name="name" placeholder="Isi nama opname"></label>
         <label>Brand (opsional) <select name="brand"><option value="">Semua brand</option>${brands.map((b) => `<option>${esc(b)}</option>`).join("")}</select></label>
-        <label>Kategori (opsional) <input name="category" placeholder="Isi kategori"></label>
+        <label>Kategori (opsional) <input name="category" list="cat-list" placeholder="Pilih atau isi kategori">${catDatalist()}</label>
         <div class="row end"><button class="btn dark" type="submit">Mulai opname</button></div>
       </form>`)}
     ${card("Riwayat opname", "", tbl(

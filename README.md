@@ -1,4 +1,4 @@
-# Orsyle System v3.22 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.25 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -263,3 +263,19 @@ Nama file di Google Drive sekarang dibuat otomatis dari data yang diisi di web O
 - Bukti ongkir tersimpan di folder Drive "2. Invoice Brand & Ongkir" dengan nama `Bukti ongkir Brand No Tanggal`. Apps Script tidak berubah.
 - Saat PO dibuka lagi, ongkir yang sudah dicatat tampil dengan tombol Lihat bukti dan Hapus. Boleh menambah ongkir lain (mis. ongkir tambahan) kapan saja.
 - Jika akun 5-1200 dinonaktifkan/dihapus di Daftar Akun, aktifkan lagi agar ongkir bisa tersimpan.
+
+### C21. Daftar kategori baru (v3.23)
+
+Pilihan kategori di PO/Barang Datang, Tambah Barang, dan pengajuan barang: Tees, Footwear, Watches, Hoodie&Jacket, Bag, Shirt, Pants, Accesories, Headwear, Vinyl, MerchandiseBand, serta turunan "Merchandise Band - Tees", "Merchandise Band - Footwear", dst. Kolom tetap bisa diketik bebas, jadi kategori baru (mis. "Merchandise Band - Vinyl") bisa ditambah kapan saja. Barang lama tidak berubah. Tidak ada perubahan database.
+
+### C22. Pembayaran PO lebih singkat + bukti ongkir (v3.24)
+
+- **PO / barang datang baru:** kartu **Pembayaran ke brand** (Owner). Pilih *Lunas* (jumlah otomatis = total tagihan) atau *DP*, pilih rekening, unggah bukti transfer, lalu **Simpan**. Pembayaran, bukti, dan status Lunas tercatat sekaligus.
+- **PO yang sudah ada:** form pembayaran default *Lunas (bayar sisa)* dengan jumlah terisi otomatis. Bukti yang sebelumnya diunggah tanpa pembayaran muncul sebagai daftar centang (default tercentang), sehingga tidak perlu unggah ulang. Boleh unggah banyak file sekaligus.
+- Kolom "bukti transaksi" lepas di kartu Invoice dihapus; bukti transfer sekarang selalu menempel pada pembayaran.
+- **Ongkir:** dua bukti, *Bukti ongkir (nota/resi)* dan *Bukti transfer ongkir*. Tombol **+ Bukti** di tiap baris ongkir untuk menambah bukti belakangan.
+- Tidak ada perubahan database.
+
+### C23. Ukuran cukup dengan Enter (v3.25)
+
+Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang): ketik ukuran → Enter → ketik jumlah → Enter, dan baris ukuran berikutnya otomatis muncul. Enter tidak lagi menyimpan form secara tidak sengaja. Tidak ada perubahan database.
