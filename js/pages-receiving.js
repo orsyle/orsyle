@@ -49,7 +49,7 @@ async function recList() {
     return true;
   });
 
-  const cols = [{ h: "Tanggal" }, { h: "Brand / merch band" }, { h: "No. PO / invoice" }, { h: "Barang", cls: "wrap" }, { h: "Status" },
+  const cols = [{ h: "Tanggal" }, { h: "Brand / merch band" }, { h: "No. PO / invoice" }, { h: "Barang", cls: "hide-md" }, { h: "Status" },
     ...(owner ? [{ h: "Total tagihan", cls: "right" }, { h: "Pembayaran" }] : []), { h: "" }];
   const stBadge = (r) => (r.stage === "po" ? '<span class="badge line">PO (belum datang)</span>' : r.stock_posted ? '<span class="badge dark">Sudah masuk stok</span>' : '<span class="badge dash">Belum masuk stok</span>');
   const shown = list.slice(0, 300);
@@ -119,17 +119,19 @@ const itemCells = (it = {}, owner = false, lock = false) => {
 async function recForm(id) {
   const owner = isOwner(), isNew = id === "new";
   let r = { receipt_date: today(), stage: "datang", po_no: "", po_date: "", eta_date: "", kind: "restock", brand: "", invoice_no: "", delivery_note_no: "", invoice_amount: 0, actual_amount: null, stock_posted: false, notes: "", pic: me.full_name || me.username || "" };
-  let items = [], docs = [], pays = [], accounts = [];
+  let items = [], docs = [], pays = [], accounts = [], freights = [];
   if (!isNew) {
     const reqs = [
       sb.from("goods_receipts").select("*").eq("id", id).single(),
       sb.from("goods_receipt_items").select("*").eq("receipt_id", id).order("sort"),
       sb.from("documents").select("*").eq("receipt_id", id).order("created_at"),
     ];
-    if (owner) reqs.push(sb.from("receipt_payments").select("*").eq("receipt_id", id).order("pay_date"), sb.from("cash_accounts").select("*").eq("active", true).order("sort"));
+    if (owner) reqs.push(sb.from("receipt_payments").select("*").eq("receipt_id", id).order("pay_date"), sb.from("cash_accounts").select("*").eq("active", true).order("sort"), sb.from("transactions").select("*").eq("receipt_id", id).order("trx_date"));
     const res = (await Promise.all(reqs)).map(unwrap);
     [r, items, docs] = res;
-    if (owner) { pays = res[3]; accounts = res[4]; }
+    if (owner) { pays = res[3]; accounts = res[4]; freights = res[5]; }
+  } else if (owner) {
+    accounts = unwrap(await sb.from("cash_accounts").select("*").eq("active", true).order("sort"));
   }
   if (!r.stage) r.stage = "datang";
   const lock = !!r.stock_posted;           // setelah masuk stok, rincian dikunci
@@ -174,12 +176,29 @@ async function recForm(id) {
   const docLabel = { surat_jalan: "Invoice brand", bukti_bayar: "Bukti transaksi" };
   const docsCard = card("Invoice brand & bukti transaksi", "Foto atau PDF, maks 10 MB per file. Boleh lebih dari satu file. Tersimpan saat menekan tombol Simpan",
     `${docs.length ? tbl([{ h: "Jenis" }, { h: "Tanggal" }, { h: "File", cls: "wrap" }, { h: "" }],
-      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
+      docs.map((d) => [`<span class="badge ${d.doc_type === "surat_jalan" ? "dark" : "line"}">${d.note === "ongkir" ? "Bukti ongkir" : docLabel[d.doc_type] || "Dokumen"}</span>`, fmtDate(d.doc_date), esc(d.file_name),
         `<div class="row"><button type="button" class="btn small" data-view="${d.id}">Lihat</button>${owner ? `<button type="button" class="btn small danger" data-deldoc="${d.id}">Hapus</button>` : ""}</div>`])) : ""}
     <div class="fgrid mt">
       <label>Foto / PDF invoice dari brand <input type="file" id="f-inv" accept="image/*,application/pdf" multiple></label>
       ${owner ? `<label>Foto / PDF bukti transaksi (transfer / bayar) <input type="file" id="f-pay" accept="image/*,application/pdf" multiple></label>` : ""}
     </div><p class="muted small">Boleh dikosongkan dan diunggah nanti.</p>`);
+
+  /* ongkir: satu kolom jumlah, satu pilihan rekening, satu bukti. Masuk otomatis ke kas & laporan */
+  let freightCard = "";
+  if (owner) {
+    const accN = (aid) => (accounts.find((a) => a.id === aid) || {}).name || "-";
+    const proofF = (t) => docs.filter((d) => d.trx_id === t.id);
+    freightCard = card("Ongkir (opsional)", "Isi bila ada ongkos kirim dari brand. Otomatis tercatat sebagai pengeluaran di Mutasi Kas & Bank dan laporan",
+      `${freights.length ? tbl([{ h: "Tanggal" }, { h: "Ongkir", cls: "right" }, { h: "Rekening" }, { h: "Bukti" }, { h: "" }],
+        freights.map((t) => [fmtDate(t.trx_date), rp(t.amount), esc(accN(t.account_id)),
+          proofF(t).length ? proofF(t).map((d) => `<button type="button" class="btn small" data-view="${d.id}">Lihat</button>`).join(" ") : '<span class="muted small">Belum ada</span>',
+          `<button type="button" class="btn small danger" data-delfreight="${t.id}">Hapus</button>`])) : ""}
+      <div class="fgrid mt" id="fr-box">
+        <label>Jumlah ongkir (Rp) <input type="number" inputmode="decimal" id="fr-amt" min="0" step="any" placeholder="Isi jumlah ongkir"></label>
+        <label>Dibayar dari rekening <select id="fr-acc">${accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${a.kind === "cash" ? "Kas" : "Bank"})</option>`).join("")}</select></label>
+        <label class="full">Foto / PDF bukti ongkir <input type="file" id="fr-file" accept="image/*,application/pdf" multiple></label>
+      </div><p class="muted small">Tersimpan saat menekan tombol Simpan. Kosongkan jumlah bila tidak ada ongkir.</p>`);
+  }
 
   let stockCard = "";
   if (!isNew && r.stage === "po") {
@@ -230,6 +249,7 @@ async function recForm(id) {
     ${card(isNew ? "PO / kedatangan baru" : "Data PO / kedatangan", "", header)}
     ${card("Rincian barang", "Nama/kode produk × size × qty", itemsHtml)}
     ${docsCard}
+    ${freightCard}
     ${stockCard}${payCard}`;
 
   const body = $("#items-body");
@@ -251,6 +271,7 @@ async function recForm(id) {
     $("#tot-d").textContent = ti === tr ? "Qty sesuai" : `Selisih ${tr - ti > 0 ? "+" : ""}${tr - ti} pcs`;
   };
   body.addEventListener("input", recalc);
+  const photoBlobs = new Map();   // foto yang baru dipilih: dikirim ke Drive saat disimpan, setelah nama barangnya terisi
   const setPhoto = (tr, path) => {
     const nm = $(".it-name", tr).value.trim().toLowerCase(), cl = $(".it-color", tr).value.trim().toLowerCase();
     $$("tr", body).filter((x) => x === tr || (nm && $(".it-name", x).value.trim().toLowerCase() === nm && $(".it-color", x).value.trim().toLowerCase() === cl)).forEach((x) => {
@@ -261,7 +282,7 @@ async function recForm(id) {
     const inp = e.target.closest(".it-photo");
     if (!inp || !inp.files[0]) return;
     const tr = inp.closest("tr"), file = inp.files[0];
-    safe(async () => { const r = await uploadItemPhoto(file); setPhoto(tr, r.path); toast(`Foto terpasang (${r.kb} KB). Barang dengan nama dan warna sama ikut terisi`); });
+    safe(async () => { const r = await uploadItemPhoto(file, "", { defer: true }); photoBlobs.set(r.path, r.blob); setPhoto(tr, r.path); toast(`Foto terpasang (${r.kb} KB). Barang dengan nama dan warna sama ikut terisi`); });
   });
   body.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
@@ -292,7 +313,7 @@ async function recForm(id) {
       const list = readSizeList(f);
       let path = "";
       const file = f.get("gphoto");
-      if (file && file.size) path = (await uploadItemPhoto(file)).path;
+      if (file && file.size) { const up = await uploadItemPhoto(file, [f.get("gname"), $("#rec-form [name=brand]").value, f.get("gcolor")].map((x) => String(x || "").trim()).filter(Boolean).join(" - ")); path = up.path; }
       const base = { item_name: String(f.get("gname")).trim(), color: String(f.get("gcolor")).trim(), category: String(f.get("gcat")).trim(), photo_path: path || null,
         unit_cost: owner ? f.get("gcost") : "", sell_price: f.get("gprice") };
       const blank = $$("tr", body).filter((tr) => !$(".it-name", tr).value.trim() && !$(".it-qr", tr).value);
@@ -335,12 +356,15 @@ async function recForm(id) {
       const actualRaw = f.get("actual_amount");
       const head = {
         receipt_date: f.get("receipt_date"), kind: f.get("kind"), stage: f.get("stage"),
-        po_no: f.get("po_no").trim() || (f.get("stage") === "po" ? f.get("invoice_no").trim() : "") || null, po_date: f.get("po_date") || null, eta_date: f.get("eta_date") || null, brand: f.get("brand").trim(), pic: f.get("pic").trim() || null,
+        po_no: f.get("po_no").trim() || (f.get("stage") === "po" ? f.get("invoice_no").trim() : "") || null, po_date: f.get("po_date") || (f.get("stage") === "po" ? f.get("receipt_date") : null), eta_date: f.get("eta_date") || null, brand: f.get("brand").trim(), pic: f.get("pic").trim() || null,
         invoice_no: f.get("invoice_no").trim() || null, delivery_note_no: f.get("delivery_note_no").trim() || null,
         invoice_amount: Number(f.get("invoice_amount") || 0), actual_amount: actualRaw === "" ? null : Number(actualRaw),
         notes: f.get("notes").trim() || null,
         ...(owner ? { due_date: f.get("due_date") || null } : {}),
       };
+      const frAmt = owner ? Number(($("#fr-amt") || {}).value || 0) : 0;
+      if (frAmt < 0) throw new Error("Jumlah ongkir tidak boleh minus");
+      if (frAmt > 0 && !$("#fr-acc").value) throw new Error("Pilih rekening untuk membayar ongkir");
       const rows = readRows().filter((x) => x.item_name);
       const bad = rows.find((x) => x.defect_qty > x.qty_received);
       if (bad) throw new Error(`"${bad.item_name}": jumlah defect tidak boleh melebihi qty diterima`);
@@ -356,11 +380,34 @@ async function recForm(id) {
       const fails = [];
       for (const [type, inp] of files) {
         if (!inp) continue;
-        for (const file of Array.from(inp.files || [])) {
-          try { await uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: null, file }); }
+        const fl = Array.from(inp.files || []);
+        for (const [k, file] of fl.entries()) {
+          const label = `${type === "surat_jalan" ? "Invoice" : "Bukti transaksi"} ${head.brand} ${head.invoice_no || head.po_no || ""} ${head.receipt_date}`;
+          try { await uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: null, file, label, n: k + 1, total: fl.length }); }
           catch (e) { fails.push(`${file.name}: ${e.message}`); }
         }
       }
+      // ongkir: catat sebagai pengeluaran kas + simpan bukti
+      if (frAmt > 0) {
+        const ref = head.invoice_no || head.po_no || "";
+        const trx = unwrap(await sb.from("transactions").insert({
+          trx_date: head.receipt_date, account_id: $("#fr-acc").value, coa_code: "5-1200", direction: "out", amount: frAmt,
+          description: `Ongkir ${head.brand} ${ref}`.trim(), receipt_id: rid,
+        }).select().single());
+        const ff = Array.from(($("#fr-file") || {}).files || []);
+        for (const [k, file] of ff.entries()) {
+          try { await uploadDocument({ type: "surat_jalan", date: head.receipt_date, receiptId: rid, trxId: trx.id, note: "ongkir", file, label: `Bukti ongkir ${head.brand} ${ref} ${head.receipt_date}`, n: k + 1, total: ff.length }); }
+          catch (e) { fails.push(`${file.name}: ${e.message}`); }
+        }
+      }
+      // salinan foto ke Drive memakai nama barang yang diisi di form
+      const sentPhoto = new Set();
+      rows.forEach((x) => {
+        if (!x.photo_path || sentPhoto.has(x.photo_path) || !photoBlobs.has(x.photo_path)) return;
+        sentPhoto.add(x.photo_path);
+        drivePhotoCopy(photoBlobs.get(x.photo_path), [x.item_name, head.brand, x.color].filter(Boolean).join(" - "));
+        photoBlobs.delete(x.photo_path);
+      });
       // barang sudah datang: stok otomatis bertambah (barang lama ditambah, barang baru dibuat)
       let auto = "";
       if (head.stage === "datang" && !lock && rows.some((x) => x.qty_received - x.defect_qty > 0)) {
@@ -387,13 +434,21 @@ async function recForm(id) {
       const pay = unwrap(await sb.from("receipt_payments").insert({ receipt_id: id, pay_date: f.get("pay_date"), pay_kind: f.get("pay_kind"), amount: Number(f.get("amount")), account_id: f.get("account_id"), note: f.get("note").trim() || null }).select().single());
       const file = f.get("file");
       if (file && file.size) {
-        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, paymentId: pay.id, note: null, file }); }
+        try { await uploadDocument({ type: "bukti_bayar", date: f.get("pay_date"), receiptId: id, paymentId: pay.id, note: null, file, label: `Bukti bayar ${r.brand} ${r.invoice_no || r.po_no || ""} ${f.get("pay_kind")} ${f.get("pay_date")}` }); }
         catch (err) { toast("Pembayaran tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("barang"); return; }
       }
       toast("Pembayaran dicatat");
       go("barang");
     });
   });
+  $$("[data-delfreight]").forEach((b) => b.addEventListener("click", () => {
+    if (!confirm("Hapus ongkir ini beserta buktinya? Pengeluaran kasnya ikut terhapus.")) return;
+    safe(async () => {
+      for (const d of docs.filter((x) => x.trx_id === b.dataset.delfreight)) await deleteDocument(d);
+      unwrap(await sb.from("transactions").delete().eq("id", b.dataset.delfreight));
+      toast("Ongkir dihapus"); go("barang");
+    });
+  }));
   $$("[data-delpay]").forEach((b) => b.addEventListener("click", () => {
     if (!confirm("Hapus pembayaran ini?")) return;
     safe(async () => { unwrap(await sb.from("receipt_payments").delete().eq("id", b.dataset.delpay)); go("barang"); });

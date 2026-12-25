@@ -253,7 +253,7 @@ PAGES.kpi = async function () {
         <label>Target (angka) <input type="number" name="target" min="1" step="any" required placeholder="Isi angka target"></label>
         <label>Bonus jika tercapai (Rp) <input type="number" name="reward" min="0" step="any" required></label>
         <label>Berlaku untuk <select name="user_id"><option value="">Semua karyawan</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.username)}</option>`).join("")}</select></label>
-      </div><button class="btn dark" type="submit">+ Tambah KPI</button></form>`)}
+      </div><button class="btn dark" type="submit">Simpan KPI</button></form>`, { fold: true })}
     <div class="mt"></div>${card("Target penjualan " + monthLabel(month), "Target bulanan toko dan per karyawan. Progres tampil di Dashboard", await targetEditor(month, people))}
     <div class="mt"></div>${card("Daftar KPI", "", list)}
     <div class="mt"></div>

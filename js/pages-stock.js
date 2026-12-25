@@ -128,7 +128,7 @@ PAGES.produk = async function () {
         { h: Number(it.sell_price) > 0 ? rp(it.sell_price) : '<span class="badge dash">Kosong</span>', c: "right" },
         ...(owner ? [{ h: costs[it.id] != null ? rp(costs[it.id]) : "-", c: "right" }] : []),
         { h: `<span class="${it.qty_on_hand <= 0 ? "neg" : ""}">${it.qty_on_hand}</span>${it.is_low ? ' <span class="badge line">menipis</span>' : ""}`, c: "right" },
-        `<div class="row"><button class="btn small" data-card="${it.id}" type="button">Kartu stok</button>${owner ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button><button class="btn small danger" data-delitem="${it.id}" type="button">Hapus</button>` : isSup() ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button>` : `<button class="btn small" data-askstock="${it.id}" type="button">Ajukan stok</button><button class="btn small" data-askprice="${it.id}" type="button">Ajukan harga</button>`}</div>`,
+        `<div class="row"><button class="btn small" data-card="${it.id}" type="button">Kartu stok</button>${owner ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button>` : isSup() ? `<button class="btn small" data-edit="${it.id}" type="button">Ubah</button>` : `<button class="btn small" data-askstock="${it.id}" type="button">Ajukan stok</button><button class="btn small" data-askprice="${it.id}" type="button">Ajukan harga</button>`}</div>`,
       ]), { empty: "Tidak ada barang yang cocok." }) +
       (more ? '<div class="row mt"><button class="btn" id="p-more" type="button">Tampilkan lebih banyak</button></div>' : "");
     $("#p-more")?.addEventListener("click", () => { F.limit += 50; safe(loadList); });
@@ -209,7 +209,13 @@ async function compressPhoto(file) {
   if (!blob) throw new Error("Foto tidak bisa diproses. Coba foto lain");
   return blob;
 }
-async function uploadItemPhoto(file) {
+/* salinan foto ke Google Drive dengan nama dari web (mis. "Kemeja Linen - Brand X - Hitam.webp"); gagal tidak menghambat */
+function drivePhotoCopy(blob, label) {
+  if (typeof useDrive !== "function" || !useDrive()) return;
+  const f = namedFile(new File([blob], "foto", { type: blob.type }), label || "Foto barang " + today(), 1, 1);
+  toBase64(f).then((data) => driveCall({ action: "upload", category: "foto_barang", month: today().slice(0, 7), name: f.name, mime: f.type, data })).catch((e) => console.warn("Salinan Drive gagal:", e.message));
+}
+async function uploadItemPhoto(file, label, opts = {}) {
   if (!/^image\//.test(file.type)) throw new Error("File foto harus berupa gambar");
   const blob = await compressPhoto(file);
   const ext = blob.type === "image/webp" ? "webp" : "jpg";
@@ -217,16 +223,14 @@ async function uploadItemPhoto(file) {
   const up = await sb.storage.from("product-photos").upload(path, blob, { contentType: blob.type, cacheControl: "31536000" });
   if (up.error) throw new Error("Foto gagal diunggah: " + up.error.message);
   // salinan ke Google Drive bila diaktifkan (tidak menghambat; gagal = foto tetap aman di Supabase)
-  if (typeof useDrive === "function" && useDrive()) {
-    toBase64(blob).then((data) => driveCall({ action: "upload", category: "foto_barang", month: new Date().toISOString().slice(0, 7), name: path.split("/")[1], mime: blob.type, data })).catch((e) => console.warn("Salinan Drive gagal:", e.message));
-  }
-  return { path, kb: Math.round(blob.size / 1024) };
+  if (!opts.defer) drivePhotoCopy(blob, label);
+  return { path, kb: Math.round(blob.size / 1024), blob };
 }
 const photoUrl = (p) => (p ? sb.storage.from("product-photos").getPublicUrl(p).data.publicUrl : null);
 
 /* ---------- Ukuran + stok awal per ukuran (dipakai tambah barang & ajukan barang baru) ---------- */
 function sizeRowHtml(size = "", stock = "", ph = "Stok awal") {
-  return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran (mis. S, M, 40)" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="${esc(ph)}" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
+  return `<div class="sz-row"><input name="sz_name" placeholder="Ukuran" value="${esc(size)}"><input name="sz_stock" type="text" inputmode="numeric" placeholder="${esc(ph)}" value="${esc(stock)}"><button type="button" class="btn small danger" data-szdel title="Hapus ukuran">Hapus</button></div>`;
 }
 function sizeBlockHtml(title = "Ukuran dan stok awal tiap ukuran", ph = "Stok awal") {
   return `<div class="full"><div class="small" style="font-weight:600;margin-bottom:6px">${title}</div><div id="sz-list" data-ph="${esc(ph)}">${sizeRowHtml("", "", ph)}</div><button type="button" class="btn small" id="sz-add">+ Tambah ukuran</button><p class="muted small">Stok boleh berbeda tiap ukuran. Kosongkan ukuran bila barang tanpa ukuran.</p></div>`;
@@ -288,7 +292,7 @@ async function itemForm(it, cost) {
         if (r.error) throw new Error(dupMsg(r.error));
         const ids = r.data.map((x) => x.id);
         const ph = f.get("photo");
-        if (ph && ph.size) { const up = await uploadItemPhoto(ph); unwrap(await sb.from("items").update({ photo_path: up.path }).in("id", ids)); }
+        if (ph && ph.size) { const up = await uploadItemPhoto(ph, [base.name, base.brand, base.color].filter(Boolean).join(" - ")); unwrap(await sb.from("items").update({ photo_path: up.path }).in("id", ids)); }
         if (c != null) unwrap(await sb.from("item_costs").insert(ids.map((id) => ({ item_id: id, cost: c }))));
         const mv = ids.map((id, i) => ({ item_id: id, qty: szList[i].stock, kind: "opening", note: "Stok awal" })).filter((m) => m.qty > 0);
         if (mv.length) unwrap(await sb.from("stock_movements").insert(mv));
@@ -299,7 +303,7 @@ async function itemForm(it, cost) {
         if (c != null) unwrap(await sb.from("item_costs").upsert({ item_id: it.id, cost: c, updated_at: new Date().toISOString() }));
         const ph = f.get("photo");
         if (ph && ph.size) {
-          const up = await uploadItemPhoto(ph);
+          const up = await uploadItemPhoto(ph, [base.name, base.brand, base.color].filter(Boolean).join(" - "));
           // semua size dari barang yang sama (nama + brand + warna) memakai foto yang sama
           let gq = sb.from("items").update({ photo_path: up.path }).eq("name", it.name);
           gq = it.brand ? gq.eq("brand", it.brand) : gq.is("brand", null);
@@ -424,7 +428,7 @@ async function opnameDetail(id) {
     <div class="grid g4 mb" id="op-stats"></div>
     <div class="card"><div class="card-b">
       ${final ? "" : `<div class="row mb">
-        <input id="op-q" type="search" placeholder="Cari nama / brand / warna / ukuran" style="flex:1;min-width:200px;margin:0" value="${esc(F.q)}" autocomplete="off">
+        <input id="op-q" type="search" placeholder="Cari nama, brand, warna" style="flex:1;min-width:200px;margin:0" value="${esc(F.q)}" autocomplete="off">
       </div>`}
       <div class="row mb">${seg([["all", "Semua"], ["todo", "Belum dihitung"], ["diff", "Ada selisih"]], F.seg)}</div>
       <div id="op-table"></div>

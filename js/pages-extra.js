@@ -168,7 +168,7 @@ PAGES.retur = async function () {
       <div class="small mt" style="font-weight:600;margin-bottom:6px">Barang yang diretur (satu brand, boleh banyak barang)</div>
       <div id="ret-lines">${retLine()}</div>
       <div class="row mt mb"><button type="button" class="btn small" id="ret-add">+ Tambah barang</button></div>
-      <button class="btn dark" type="submit">+ Catat retur</button></form>`)}
+      <button class="btn dark" type="submit">Simpan retur</button></form>`, { fold: true })}
     <div class="row between mt mb">${seg([["open", "Belum selesai"], ["all", "Semua"], ["selesai", "Selesai"]], f, "data-rf")}${pdfBtn()}</div>
     ${card(`Daftar retur (${list.length})`, "Ubah status saat barang dikirim, diganti, dan selesai", tbl([...cols, ...(isOwner() ? [{ h: "" }] : [])],
       list.map((r) => [fmtDate(r.return_date), `<b>${esc(r.brand)}</b>`, esc(r.item_name), esc(r.size) || "-", { h: String(r.qty), c: "right" }, esc(r.reason) || "-",
@@ -207,8 +207,8 @@ PAGES.pelanggan = async function () {
     ${card("Tambah pelanggan", "Nama yang sama dengan isian kolom pelanggan di Kasir otomatis terhitung belanjanya", `<form id="cu-form"><div class="fgrid">
       <label>Nama <input name="name" required placeholder="Isi nama pelanggan"></label>
       <label>No. HP <input name="phone" inputmode="tel" placeholder="Isi nomor HP"></label>
-      <label>Catatan <input name="note" placeholder="Isi catatan (opsional)"></label></div><button class="btn dark" type="submit">+ Tambah</button></form>`)}
-    <div class="row between mt mb"><label style="margin:0;flex:1;max-width:340px">Cari <input id="cu-q" value="${esc(state.cuQ || "")}" placeholder="Isi nama atau nomor HP"></label>${pdfBtn()}</div>
+      <label>Catatan <input name="note" placeholder="Isi catatan (opsional)"></label></div><button class="btn dark" type="submit">Simpan pelanggan</button></form>`, { fold: true })}
+    <div class="row between mt mb"><label style="margin:0;flex:1;max-width:420px">Cari <input id="cu-q" value="${esc(state.cuQ || "")}" placeholder="Nama atau nomor HP"></label>${pdfBtn()}</div>
     ${card(`Daftar pelanggan (${rows.length})`, "Urut dari yang paling banyak belanja", tbl([...cols, { h: "" }],
       rows.map(({ c, a }) => [`<b>${esc(c.name)}</b>${c.note ? `<div class="muted small">${esc(c.note)}</div>` : ""}`, esc(c.phone) || "-", { h: String(a.n), c: "right" }, { h: rp(a.sum), c: "right" }, a.last ? fmtDate(a.last) : "-",
         `<div class="row"><button class="btn small" data-edit="${c.id}">Ubah</button>${isOwner() ? `<button class="btn small danger" data-del="${c.id}">Hapus</button>` : ""}</div>`]), { empty: "Belum ada pelanggan." }))}`;

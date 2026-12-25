@@ -77,6 +77,25 @@ const Calc = (() => {
   const depInPeriod = (a, from, to) => accumUpTo(a, to) - accumUpTo(a, addDays(from, -1));
 
   /* ---------- Persediaan ---------- */
+  /* Pembelian barang dagang diakui sejak tanggal PO (atau tanggal datang bila tidak ada tanggal PO), baik barang belum datang maupun sudah.
+     Barang yang sudah dipesan tetapi belum datang dihitung sebagai "barang PO dalam perjalanan" (bagian persediaan), jadi HPP tidak terganggu. */
+  const purchDate = (r) => r.po_date || r.receipt_date;
+  const purchasesIn = (data, from, to) => sum((data.receipts || []).filter((r) => inRange(purchDate(r), from, to)).map(actualAmount));
+  function transitAt(data, date) {
+    const st = startOf(data);
+    return sum((data.receipts || [])
+      .filter((r) => purchDate(r) >= st && purchDate(r) <= date && (r.stage === "po" || r.receipt_date > date))
+      .map(actualAmount));
+  }
+  // sisa bayar semua PO dan tagihan brand sampai tanggal tertentu (belum keluar dari kas)
+  function poCommitment(data, asOf) {
+    const st = startOf(data);
+    const list = (data.receipts || []).filter((r) => purchDate(r) >= st && purchDate(r) <= asOf);
+    const paidBy = (r) => sum((data.payments || []).filter((p) => p.receipt_id === r.id && p.pay_date <= asOf).map((p) => num(p.amount)));
+    const rows = list.map((r) => ({ r, due: actualAmount(r), paid: paidBy(r) })).map((x) => ({ ...x, rest: x.due - x.paid })).filter((x) => x.rest > 0.5);
+    return { total: sum(rows.map((x) => x.rest)), rows, poOnly: sum(rows.filter((x) => x.r.stage === "po").map((x) => x.rest)) };
+  }
+
   function invAt(data, date) {
     const st = startOf(data);
     let best = null;
@@ -131,7 +150,7 @@ const Calc = (() => {
     (data.payments || []).forEach((p) => {
       if (p.account_id !== accId || p.pay_date < st) return;
       const r = (data.receipts || []).find((x) => x.id === p.receipt_id) || {};
-      out.push({ date: p.pay_date, kind: "payment", cat: "Pembelian / Bayar Brand", note: ((r.brand || "") + (r.invoice_no ? " · " + r.invoice_no : "")), label: "Bayar brand " + (r.brand || "") + (r.invoice_no ? " · " + r.invoice_no : ""), in: 0, out: num(p.amount) });
+      out.push({ date: p.pay_date, kind: "payment", cat: "Pembelian Barang Dagang", note: ((r.brand || "") + (r.invoice_no ? " · " + r.invoice_no : "")), label: "Bayar brand " + (r.brand || "") + (r.invoice_no ? " · " + r.invoice_no : ""), in: 0, out: num(p.amount) });
     });
     (data.assets || []).forEach((a) => {
       if (a.purchase_date < st) return;
@@ -174,7 +193,7 @@ const Calc = (() => {
   function apAsOf(data, asOf) {
     const st = startOf(data);
     const raw = rawByCoa(data, st, asOf);
-    const purchases = sum((data.receipts || []).filter((r) => r.stage !== "po" && inRange(r.receipt_date, st, asOf)).map(actualAmount));
+    const purchases = purchasesIn(data, st, asOf);
     const paid = sum((data.payments || []).filter((p) => inRange(p.pay_date, st, asOf)).map((p) => num(p.amount)));
     return num(data.settings.opening_payable) + purchases + rawVal(raw, "2-1100") - paid;
   }
@@ -200,10 +219,11 @@ const Calc = (() => {
     const revenueLines = linesOf(["revenue"], 1);
     const revenue = sum(revenueLines.map((l) => l.value));
 
-    const invBegin = invAt(data, addDays(from, -1));
-    const invEnd = invAt(data, to);
+    const invBegin = invAt(data, addDays(from, -1)) + transitAt(data, addDays(from, -1));
+    const transitEnd = transitAt(data, to);
+    const invEnd = invAt(data, to) + transitEnd;
     const invEndFilled = (data.snapshots || []).some((s) => inRange(s.period_end, from, to));
-    const purchases = sum((data.receipts || []).filter((r) => r.stage !== "po" && inRange(r.receipt_date, from, to)).map(actualAmount));
+    const purchases = purchasesIn(data, from, to);
     const freightLines = linesOf(["cogs"], -1);
     const freight = sum(freightLines.map((l) => l.value));
     const cogs = invBegin + purchases + freight - invEnd;
@@ -230,7 +250,7 @@ const Calc = (() => {
     const net = operatingProfit + otherIncome - otherExpense;
 
     return {
-      from, to, revenueLines, revenue, invBegin, purchases, freightLines, freight, invEnd, invEndFilled,
+      from, to, revenueLines, revenue, invBegin, transitEnd, purchases, freightLines, freight, invEnd, invEndFilled,
       cogs, grossProfit, opexGroups, opex, depreciation, operatingProfit,
       otherIncomeLines, otherIncome, otherExpenseLines, otherExpense, net,
     };
@@ -256,7 +276,7 @@ const Calc = (() => {
     rec.sort(byCode); pay.sort(byCode); fin.sort(byCode);
 
     const supplierPaid = sum((data.payments || []).filter((p) => inRange(p.pay_date, from, to)).map((p) => num(p.amount)));
-    if (supplierPaid !== 0) pay.unshift({ code: "", name: "Pembayaran kepada brand / supplier", value: -supplierPaid });
+    if (supplierPaid !== 0) pay.unshift({ code: "", name: "Pembelian barang dagang (bayar ke brand)", value: -supplierPaid });
 
     const investing = (data.assets || [])
       .filter((a) => inRange(a.purchase_date, from, to))
@@ -310,7 +330,8 @@ const Calc = (() => {
     const kasTotal = sum(cashLines.filter((l) => l.kind === "cash").map((l) => l.balance));
     const bankTotal = sum(cashLines.filter((l) => l.kind === "bank").map((l) => l.balance));
     const inventory = invAt(data, asOf);
-    const currentAssets = kasTotal + bankTotal + inventory;
+    const inTransit = transitAt(data, asOf);
+    const currentAssets = kasTotal + bankTotal + inventory + inTransit;
 
     const owned = (data.assets || []).filter((a) => a.purchase_date <= asOf);
     const fixedMap = new Map();
@@ -340,7 +361,7 @@ const Calc = (() => {
     const totalLE = totalLiab + totalEquity;
     const diff = totalAssets - totalLE;
     return {
-      asOf, cashLines, kasTotal, bankTotal, inventory, currentAssets,
+      asOf, cashLines, kasTotal, bankTotal, inventory, inTransit, currentAssets,
       fixedLines, fixedCost, accum, fixedNet, totalAssets,
       ap, loan, totalLiab,
       modalAwal, modalTambahan, prive, retained, current, totalEquity,
@@ -405,6 +426,13 @@ const Calc = (() => {
   /* ---------- Absensi, potongan telat, gaji & KPI ---------- */
   const weekday = (s) => new Date(s + "T00:00:00").getDay();
   // potongan telat: Rp per menit, dengan batas menit (mis. maks 50 menit) dan toleransi opsional
+  // jarak dua titik GPS (meter), rumus haversine
+  function distM(lat1, lng1, lat2, lng2) {
+    const R = 6371000, rad = (x) => (x * Math.PI) / 180;
+    const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
   function lateFee(min, st) {
     const per = st && st.late_fee_per_min != null ? Number(st.late_fee_per_min) : 1000;
     const cap = st && st.late_max_min != null ? Number(st.late_max_min) : 50;
@@ -477,10 +505,10 @@ const Calc = (() => {
   }
 
   return {
-    addDays, daysBetween, shiftMonthStart, monthEndOf, prevPeriod, actualAmount,
+    addDays, daysBetween, shiftMonthStart, monthEndOf, prevPeriod, actualAmount, purchDate, transitAt, poCommitment,
     monthlyDep, accumUpTo, depInPeriod, invAt,
     accountBalance, cashTotal, balancesAt, ledger, entriesFor, apAsOf, loanAsOf,
-    profitLoss, cashFlow, balanceSheet, openingEquity, equityChanges, monthlySeries, cashflowYear, lateFee, attendanceDays, scheduleFor, kpiProgress, payrollMonth, weekday,
+    profitLoss, cashFlow, balanceSheet, openingEquity, equityChanges, monthlySeries, cashflowYear, distM, lateFee, attendanceDays, scheduleFor, kpiProgress, payrollMonth, weekday,
   };
 })();
 

@@ -33,7 +33,9 @@ PAGES.cashflow = async function () {
       { h: m.in || m.out ? `<b class="${m.net >= 0 ? "pos-t" : "neg-t"}">${m.net < 0 ? "-" : ""}${rp(Math.abs(m.net))}</b>` : "-", c: "right" }]);
     rows.push([`<b>TOTAL ${year}</b>`, ...accs.map((a) => ({ h: `<b>${rp(last.balances[a.id])}</b>`, c: "right" })), { h: `<b>${rp(last.closing)}</b>`, c: "right" },
       { h: `<b>${rp(cy.totalIn)}</b>`, c: "right" }, { h: `<b>${rp(cy.totalOut)}</b>`, c: "right" }, { h: `<b>${rp(cy.totalIn - cy.totalOut)}</b>`, c: "right" }]);
-    body = `${stats}
+    const cm = Calc.poCommitment(data, today());
+    const commit = cm.total ? `<div class="note mb"><b>PO dan tagihan brand belum dibayar: ${rp(cm.total)}</b> (${cm.rows.length} dokumen${cm.poOnly ? `, termasuk PO belum datang ${rp(cm.poOnly)}` : ""}). Nilai ini akan tercatat sebagai pengeluaran <b>Pembelian Barang Dagang</b> di cashflow saat dibayar, dan sudah masuk sebagai pembelian dan hutang di Laporan Keuangan.</div>` : "";
+    body = `${stats}${commit}
       ${card("Perbandingan per bulan", "Uang masuk vs keluar, dan arus bersih", groupChart(labels, [
         { name: "Masuk", values: cy.months.map((m) => m.in), color: "#161616" },
         { name: "Keluar", values: cy.months.map((m) => m.out), color: "#9a9a9a" },
@@ -108,7 +110,7 @@ PAGES.cashflow = async function () {
         }).select("id").single());
         const file = f.get("file");
         if (file && file.size) {
-          try { await uploadDocument({ type: "bukti_transaksi", date: f.get("trx_date"), trxId: row.id, note: null, file }); }
+          try { await uploadDocument({ type: "bukti_transaksi", date: f.get("trx_date"), trxId: row.id, note: null, file, label: `Bukti ${f.get("direction") === "in" ? "uang masuk" : "uang keluar"} ${f.get("description") || ""} ${f.get("trx_date")}` }); }
           catch (err) { toast("Transaksi tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("cashflow"); return; }
         }
         toast("Tersimpan");

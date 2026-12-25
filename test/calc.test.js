@@ -281,11 +281,25 @@ for (let n = 0; n < RUNS; n++) {
 }
 
 
-{ // PO belum datang tidak dihitung sebagai pembelian, DP tetap mengurangi utang (uang muka)
-  const data = { settings: { book_start_date: "2026-12-01", opening_inventory: 0, opening_payable: 0, opening_loan: 0 }, coa: [], transactions: [], transfers: [], accounts: [],
-    receipts: [{ id: "a", receipt_date: "2026-12-05", brand: "X", invoice_amount: 1000, stage: "po" }, { id: "b", receipt_date: "2026-12-06", brand: "Y", invoice_amount: 500, stage: "datang" }],
-    payments: [{ receipt_id: "a", pay_date: "2026-12-07", amount: 400, account_id: "k" }] };
-  eq(Calc.apAsOf(data, "2026-12-31"), 500 - 400, "utang = pembelian yang sudah datang - semua pembayaran");
+{ // PO masuk pembelian + hutang sejak tanggal PO; barang belum datang = persediaan dalam perjalanan (HPP tidak berubah); DP mengurangi hutang
+  const data = { settings: { book_start_date: "2026-12-01", opening_inventory: 0, opening_payable: 0, opening_loan: 0 }, coa: [], transactions: [], transfers: [],
+    accounts: [{ id: "k", name: "Kas", kind: "cash", opening_balance: 1000 }],
+    receipts: [{ id: "a", receipt_date: "2026-12-05", po_date: "2026-12-05", brand: "X", invoice_amount: 1000, stage: "po" }, { id: "b", receipt_date: "2026-12-06", brand: "Y", invoice_amount: 500, stage: "datang" }],
+    payments: [{ receipt_id: "a", pay_date: "2026-12-07", amount: 400, account_id: "k" }], assets: [], snapshots: [] };
+  eq(Calc.apAsOf(data, "2026-12-31"), 1500 - 400, "hutang = semua PO dan kedatangan - pembayaran");
+  const pl = Calc.profitLoss(data, "2026-12-01", "2026-12-31");
+  eq(pl.purchases, 1500, "pembelian termasuk PO");
+  eq(pl.transitEnd, 1000, "PO belum datang = barang dalam perjalanan");
+  eq(pl.cogs, 500, "HPP hanya dari barang yang sudah datang");
+  const bs = Calc.balanceSheet(data, "2026-12-31");
+  eq(bs.inTransit, 1000, "neraca: barang PO dalam perjalanan");
+  eq(Math.round(bs.diff), 0, "neraca seimbang dengan PO");
+  // setelah barang datang (po_date tetap, receipt_date = tanggal datang) pembelian tetap di bulan PO, transit hilang
+  data.receipts[0] = { ...data.receipts[0], stage: "datang", receipt_date: "2027-01-10" };
+  eq(Calc.profitLoss(data, "2026-12-01", "2026-12-31").purchases, 1500, "pembelian tetap diakui di tanggal PO");
+  eq(Calc.transitAt(data, "2026-12-31"), 1000, "masih dalam perjalanan sebelum tanggal datang");
+  eq(Calc.transitAt(data, "2027-01-10"), 0, "tidak lagi dalam perjalanan setelah datang");
+  eq(Calc.poCommitment(data, "2026-12-31").total, 1100, "sisa bayar PO dan tagihan");
 }
 
 console.log(`SEMUA TES LULUS (1 skenario manual + ${RUNS} skenario acak)`);

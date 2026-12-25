@@ -86,7 +86,7 @@ PAGES.kasir = async function () {
         <div class="card pos-search">
           <div class="card-b">
             <div class="row">
-              <input id="pos-q" type="search" inputmode="search" autocomplete="off" placeholder="Cari nama / brand / warna / ukuran" style="flex:1;margin:0">
+              <input id="pos-q" type="search" inputmode="search" autocomplete="off" placeholder="Cari nama, brand, warna" style="flex:1;margin:0">
               <button class="btn" id="pos-clear" type="button" title="Kosongkan pencarian">Hapus</button>
             </div>
             <div class="small muted" style="margin-top:6px" id="pos-hint">Ketik untuk mencari. Ketuk barang, lalu pilih size untuk masuk keranjang.</div>

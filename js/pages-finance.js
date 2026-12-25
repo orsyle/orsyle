@@ -27,7 +27,7 @@ async function trxProof(t, label) {
     async (f) => {
       const file = f.get("file");
       if (!file || !file.size) return;
-      await uploadDocument({ type: "bukti_transaksi", date: t.trx_date, trxId: t.id, note: null, file });
+      await uploadDocument({ type: "bukti_transaksi", date: t.trx_date, trxId: t.id, note: null, file, label: `Bukti ${t.direction === "in" ? "uang masuk" : "uang keluar"} ${t.description || ""} ${t.trx_date}` });
       toast("Bukti diunggah");
       go("kas");
     }, "Unggah");
@@ -81,13 +81,13 @@ PAGES.kas = async function () {
           </div>
           <div class="fgrid">
             <label>Tanggal <input type="date" name="trx_date" value="${today()}" required></label>
-            <label>Arah <select name="direction" id="trx-dir"><option value="in">Pemasukan (uang masuk)</option><option value="out" selected>Pengeluaran (uang keluar)</option></select></label>
+            <label>Arah <select name="direction" id="trx-dir"><option value="in">Uang masuk</option><option value="out" selected>Uang keluar</option></select></label>
             <label>Akun (COA) <select name="coa_code" id="trx-coa" required></select></label>
             <label>Rekening <select name="account_id" required>${activeAccs.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
             <label>Jumlah (Rp) <input type="number" inputmode="decimal" name="amount" min="1" step="any" required></label>
             <label>Keterangan <input name="description" placeholder="Isi keterangan (opsional)"></label>
             <label class="full">Bukti transaksi (foto / PDF, maks 10 MB, opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
-          </div><button class="btn dark" type="submit" id="trx-save">Simpan</button></form>`)}
+          </div><button class="btn dark" type="submit" id="trx-save">Simpan</button></form>`, { fold: true })}
       <div class="grid g4 mb">
         ${stat("Masuk operasional", rp(sumDir(rowsOps, "in")), "Bulan ini, tanpa transfer", "trend")}
         ${stat("Keluar operasional", rp(sumDir(rowsOps, "out")), "Bulan ini, tanpa transfer", "cash")}
@@ -176,7 +176,7 @@ PAGES.kas = async function () {
           }).select("id").single());
           const file = f.get("file");
           if (file && file.size) {
-            try { await uploadDocument({ type: "bukti_transaksi", date: f.get("trx_date"), trxId: row.id, note: null, file }); }
+            try { await uploadDocument({ type: "bukti_transaksi", date: f.get("trx_date"), trxId: row.id, note: null, file, label: `Bukti ${f.get("direction") === "in" ? "uang masuk" : "uang keluar"} ${f.get("description") || ""} ${f.get("trx_date")}` }); }
             catch (err) { toast("Transaksi tersimpan, tetapi bukti gagal diunggah: " + err.message, true); go("kas"); return; }
           }
           toast("Transaksi disimpan");
@@ -303,9 +303,9 @@ function reportPL(data) {
 
   h += finSec("Harga Pokok Penjualan");
   h += finRow("sub", "1-1300", "Persediaan awal", c.invBegin, p.invBegin, B);
-  h += finRow("sub", "", "Pembelian barang (kedatangan)", c.purchases, p.purchases, B);
+  h += finRow("sub", "", "Pembelian barang dagang (PO dan kedatangan)", c.purchases, p.purchases, B);
   mergeLines(c.freightLines, p.freightLines).forEach((l) => (h += finRow("sub", l.code, l.name, l.cur, l.prev, B)));
-  h += finRow("sub", "1-1300", "Persediaan akhir", -c.invEnd, -p.invEnd, B);
+  h += finRow("sub", "1-1300", c.transitEnd ? "Persediaan akhir (termasuk barang PO dalam perjalanan)" : "Persediaan akhir", -c.invEnd, -p.invEnd, B);
   h += finRow("total", "5-1100", "Harga Pokok Penjualan (HPP)", c.cogs, p.cogs, B);
   h += finRow("total", "", "LABA KOTOR", c.grossProfit, p.grossProfit, B);
 
@@ -343,6 +343,7 @@ function reportBS(data) {
   h += finRow("grp", "", "Aset Lancar", null, null);
   c.cashLines.forEach((l, i) => (h += R("sub", l.kind === "cash" ? "1-1100" : "1-1200", `${l.kind === "cash" ? "Kas" : "Bank"} — ${l.name}`, l.balance, (p.cashLines[i] || {}).balance || 0)));
   h += R("sub", "1-1300", "Persediaan Barang Dagang", c.inventory, p.inventory);
+  if (c.inTransit || p.inTransit) h += R("sub", "1-1300", "Barang PO dalam perjalanan (belum datang)", c.inTransit, p.inTransit);
   h += R("total", "", "Total Aset Lancar", c.currentAssets, p.currentAssets);
   h += finRow("grp", "", "Aset Tetap", null, null);
   mergeLines(c.fixedLines, p.fixedLines).forEach((l) => (h += R("sub", l.code, l.name, l.cur, l.prev)));
@@ -380,6 +381,8 @@ function reportCF(data) {
   h += finRow("grp", "", "Pengeluaran kas", null, null);
   mergeLines(c.pay, p.pay, (l) => l.code + "|" + l.name).forEach((l) => (h += R("sub", l.code, l.name, l.cur, l.prev)));
   h += R("total", "", "Total pengeluaran kas", c.paymentsTotal, p.paymentsTotal);
+  { const cm = Calc.poCommitment(data, state.repTo), pm = Calc.poCommitment(data, pf);
+    if (cm.total || pm.total) h += R("sub", "", "Memo: PO dan tagihan brand yang belum dibayar (akan keluar sebagai Pembelian Barang Dagang)", cm.total, pm.total); }
   h += R("total", "", "Kas Bersih dari Aktivitas Operasi", c.operating, p.operating);
 
   h += finSec("Arus Kas dari Aktivitas Investasi");
@@ -511,7 +514,7 @@ PAGES.aset = async function () {
       ${stat("Nilai buku saat ini", rp(tNbv), "Setelah akumulasi penyusutan", "wallet")}
       ${stat("Penyusutan per bulan", rp(tMonthly), "Aset yang masih disusutkan", "trend")}
     </div>
-    ${card("Tambah aset", "Penyusutan garis lurus dihitung otomatis", form)}
+    ${card("Tambah aset", "Penyusutan garis lurus dihitung otomatis", form, { fold: true })}
     ${card(`Daftar aset (${assets.length})`, "", tbl(
       [{ h: "Aset", cls: "wrap" }, { h: "Kelompok", cls: "wrap" }, { h: "Tgl beli" }, { h: "Harga", cls: "right" }, { h: "Residu", cls: "right" }, { h: "Umur" }, { h: "Per bulan", cls: "right" }, { h: "Akumulasi", cls: "right" }, { h: "Nilai buku", cls: "right" }, { h: "Dibayar dari" }, { h: "" }],
       assets.map((a) => {
@@ -580,6 +583,16 @@ PAGES.pengaturan = async function () {
         tbl([{ h: "Nama" }, { h: "Jenis" }, { h: "Saldo awal", cls: "right" }, { h: "Status" }, { h: "" }],
           accounts.map((a) => [esc(a.name), a.kind === "cash" ? "Kas" : "Bank", rp(a.opening_balance), `<span class="badge ${a.active ? "dark" : "dash"}">${a.active ? "Aktif" : "Nonaktif"}</span>`,
             `<div class="row"><button class="btn small" data-editacc="${a.id}">Ubah</button><button class="btn small" data-toggleacc="${a.id}">${a.active ? "Nonaktifkan" : "Aktifkan"}</button></div>`])));
+  } else if (tab === "geo") {
+    const on = s.store_lat != null && s.store_lng != null;
+    body = card("Lokasi absen", "Karyawan hanya bisa absen bila berada dekat titik toko",
+      `<div class="note">Berdirilah di titik absen (mis. dekat kasir), buka halaman ini di HP, lalu tekan <b>Pakai lokasi saya sekarang</b>. Radius default <b>5 meter</b>. GPS HP biasanya akurat ±3–15 meter, jadi bila karyawan yang sudah di toko sering ditolak, besarkan radius sedikit (mis. 10–15 m). ${on ? "" : "<b>Selama titik belum diatur, absen belum dibatasi jarak.</b>"}</div>
+      <form id="geo-form"><div class="fgrid">
+        <label>Garis lintang (latitude) <input name="store_lat" inputmode="decimal" value="${s.store_lat ?? ""}" placeholder="Isi atau pakai tombol di bawah"></label>
+        <label>Garis bujur (longitude) <input name="store_lng" inputmode="decimal" value="${s.store_lng ?? ""}" placeholder="Isi atau pakai tombol di bawah"></label>
+        <label>Radius absen (meter) <input type="number" name="att_radius_m" min="1" max="500" step="any" value="${s.att_radius_m ?? 5}" required></label>
+      </div><p id="geo-msg" class="muted small">${on ? "Titik toko sudah tersimpan." : "Titik toko belum diatur."}</p>
+      <div class="row"><button class="btn" type="button" id="geo-here">Pakai lokasi saya sekarang</button><button class="btn dark" type="submit">Simpan lokasi absen</button>${on ? '<button class="btn" type="button" id="geo-clear">Matikan batas lokasi</button>' : ""}</div></form>`);
   } else if (tab === "foto") {
     body = card("Foto & penyimpanan", "Foto barang disimpan di Supabase Storage. Cek pemakaian dan bersihkan foto yang tidak lagi dipakai",
       `<div id="foto-info" class="muted">Menghitung...</div>
@@ -640,10 +653,31 @@ PAGES.pengaturan = async function () {
     state._expGroups = expGroups;
   }
 
-  $("#main").innerHTML = `${tabsHtml([["book", "Pembukuan"], ["acc", "Rekening Kas & Bank"], ["pos", "Kasir & Pembayaran"], ["coa", "Daftar Akun (COA)"], ["foto", "Foto & Penyimpanan"]], tab)}${body}`;
+  $("#main").innerHTML = `${tabsHtml([["book", "Pembukuan"], ["acc", "Rekening Kas & Bank"], ["pos", "Kasir & Pembayaran"], ["coa", "Daftar Akun (COA)"], ["geo", "Lokasi Absen"], ["foto", "Foto & Penyimpanan"]], tab)}${body}`;
   bindTabs("setTab", () => go("pengaturan"));
 
   if (tab === "foto") bindFotoStorage();
+  const gf = $("#geo-form");
+  if (gf) {
+    $("#geo-here").addEventListener("click", () => safe(async () => {
+      $("#geo-msg").textContent = "Membaca lokasi... tunggu sampai 12 detik";
+      const p = await getBestPosition();
+      gf.store_lat.value = p.lat.toFixed(7); gf.store_lng.value = p.lng.toFixed(7);
+      $("#geo-msg").textContent = `Lokasi terbaca (akurasi ±${Math.round(p.acc)} m). Tekan Simpan untuk menyimpan.${p.acc > 10 ? " Akurasi kurang baik; coba lagi di tempat terbuka." : ""}`;
+    }));
+    const saveGeo = (lat, lng, rad) => safe(async () => {
+      unwrap(await sb.from("settings").update({ store_lat: lat, store_lng: lng, att_radius_m: rad, updated_at: new Date().toISOString() }).eq("id", 1));
+      toast("Lokasi absen disimpan"); go("pengaturan");
+    });
+    gf.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const lat = parseFloat(String(gf.store_lat.value).replace(",", ".")), lng = parseFloat(String(gf.store_lng.value).replace(",", "."));
+      if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return toast("Isi titik lokasi dengan benar atau pakai tombol lokasi saya");
+      saveGeo(lat, lng, Number(gf.att_radius_m.value) || 5);
+    });
+    const gc = $("#geo-clear");
+    if (gc) gc.addEventListener("click", () => { if (confirm("Matikan batas lokasi? Karyawan bisa absen dari mana saja.")) saveGeo(null, null, Number(gf.att_radius_m.value) || 5); });
+  }
   const sf = $("#set-form");
   if (sf) sf.addEventListener("submit", (e) => {
     e.preventDefault();

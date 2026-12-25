@@ -52,10 +52,11 @@ async function driveCall(payload) {
   return j;
 }
 
-async function uploadDocument({ type, date, receiptId, trxId, paymentId, note, file }) {
+async function uploadDocument({ type, date, receiptId, trxId, paymentId, note, file, label, n = 1, total = 1 }) {
   if (!file || !file.size) throw new Error("Pilih file terlebih dahulu");
   if (file.size > MAX_FILE) throw new Error("Ukuran file maksimal 10 MB");
   file = await compressImage(file);
+  if (label) file = namedFile(file, label, n, total);   // nama file = isi dari web, mis. "Invoice Brand X INV-123 2026-12-24"
   const hash = await sha256Hex(file);
   const base = { doc_type: type, doc_date: date, receipt_id: receiptId || null, trx_id: trxId || null, payment_id: paymentId || null, note: note || null, file_name: file.name, file_hash: hash, size_bytes: file.size };
 
@@ -235,12 +236,25 @@ PAGES.dashboard = async function () {
   const hero = `<div class="hero"><div><div class="hero-s">${hello}, ${esc((me.full_name || me.username || "").split(" ")[0])}</div>
       <div class="hero-t">${esc(CONFIG.BUSINESS_NAME)} hari ini</div><div class="hero-d">${new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div></div>
       <div class="hero-n"><span>Penjualan hari ini</span><b>${rp(salesTotal)}</b><small>${okSales.length} transaksi · ${salesPcs} pcs</small></div></div>`;
-  $("#main").innerHTML = `${hero}${top}${charts}
+  const qa = [
+    ["kasir", "cart", "Buka Kasir"],
+    ...(isMgr() ? [["po", "truck", "Catat barang datang"], ["item", "tag", "Tambah barang"]] : [["absen", "clock", "Absensi"], ["check", "check", "Checklist shift"], ["stok", "tag", "Cek stok"]]),
+    ...(isOwner() ? [["kas", "wallet", "Catat kas / bank"]] : []),
+  ].map(([k, ic, t]) => `<button class="qa-btn" type="button" data-qa="${k}"><span class="qa-ic">${icon(ic, 20)}</span><span>${t}</span></button>`).join("");
+  $("#main").innerHTML = `${hero}<div class="qa-row">${qa}</div>${top}${charts}
     <div class="grid gmain">
       ${card("Perlu dimasukkan ke stok", `${notInPos.length} kedatangan belum masuk stok`, posTable, { footer: `${icon("truck", 14)} <a href="#" data-go="barang" data-filter="belum_stok" style="color:inherit">Lihat semua di Form Receiving</a>` })}
       ${card("Barang datang terbaru", "5 kedatangan terakhir", tl ? `<ul class="tl">${tl}</ul>` : '<p class="muted small">Belum ada kedatangan.</p>')}
     </div>`;
 
+  const afterGo = (fn) => setTimeout(fn, 300);
+  $$("[data-qa]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.qa;
+    if (k === "po") { state.recView = "new"; go("barang"); }
+    else if (k === "item") { go("produk"); afterGo(() => $("#btn-add")?.click()); }
+    else if (k === "kas") { go("kas"); afterGo(() => $("details.fold")?.setAttribute("open", "")); }
+    else go({ kasir: "kasir", absen: "absensi", check: "checklist", stok: "produk" }[k]);
+  }));
   if (isMgr()) bindApprovals();
   if (isOwner()) bindPoCard();
   $$("[data-go]").forEach((a) =>

@@ -1,4 +1,4 @@
-# Orsyle System v3.12 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.22 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -151,6 +151,26 @@ Semua kolom unggah file (foto barang, invoice, bukti transaksi, dll) kini berben
 
 Di form Tambah/Ubah barang, form PO (tiap baris), dan "Barang baru (foto + banyak size)": isi **Harga jual** lalu **Diskon (%)**, maka **Harga modal** otomatis = harga jual dikurangi diskon (contoh 200.000 dengan diskon 37,5% menjadi 125.000). Harga modal tetap bisa diubah langsung, dan diskonnya ikut dihitung ulang. Hanya tampil untuk Owner.
 
+## C15. Tampilan lebih rapi (v3.17)
+
+- **Menu samping dikelompokkan**: Harian, Penjualan, Barang, Keuangan, Tim & Sistem. Klik judul kelompok untuk melipat atau membuka (diingat di browser).
+- **Dashboard punya tombol aksi cepat** (Buka Kasir, Catat barang datang, Tambah barang, Catat kas; untuk karyawan: Absensi, Checklist, Cek stok).
+- **Form tambah data terlipat** (Retur Brand, Pelanggan, Kas & Bank, Aset, KPI): daftar langsung terlihat, form dibuka lewat tombol "+ ...".
+- **Daftar Barang & Stok** hanya punya tombol Kartu stok dan Ubah. Hapus barang ada di dalam form Ubah.
+- **Tabel**: kolom tombol di kanan menempel sehingga tidak terpotong. Di HP, tiap data tampil sebagai kartu dengan judul di atas dan tombol selebar kartu; kartu ringkasan lebih pendek.
+
+## C16. Teks tidak terpotong (v3.18)
+
+Kolom isian dan dropdown dilebarkan (dropdown berteks panjang otomatis memakai dua kolom), teks petunjuk dan pilihan dipendekkan, dan di HP dua kartu shift Report Daily kini tersusun ke bawah, angka pada kartu ringkasan tidak lagi bertabrakan dengan ikon. Diperiksa otomatis di desktop, tablet, dan HP, termasuk semua jendela form.
+
+## C17. PO masuk laporan keuangan dan cashflow (v3.19)
+
+- **Laba Rugi:** setiap PO langsung dihitung sebagai **Pembelian barang dagang** sejak tanggal PO (tidak menunggu barang datang). Barang yang sudah dipesan tapi belum datang masuk ke **persediaan akhir** sebagai "barang PO dalam perjalanan", jadi HPP dan laba tidak berubah sampai barangnya terjual.
+- **Neraca:** nilai PO muncul sebagai **Hutang** (dikurangi DP atau cicilan yang sudah dibayar) dan sebagai aset **Barang PO dalam perjalanan**. Neraca tetap seimbang.
+- **Cashflow dan Buku Rekening:** uang keluar tercatat saat **dibayar** (DP, cicilan, pelunasan) dengan kategori **Pembelian Barang Dagang**. Di tab Ringkasan Cashflow dan Arus Kas ada catatan **sisa PO dan tagihan brand yang belum dibayar** agar pengeluaran yang akan datang terlihat.
+- Tanggal pembelian = tanggal PO. Saat barang datang, ubah tahap menjadi "Sudah datang" dan isi tanggal datang: pembelian tetap di bulan PO, dan barang dalam perjalanan otomatis hilang pada tanggal datang.
+- Tidak ada perubahan database.
+
 ## D. Masalah umum
 
 - **Tambah karyawan gagal**: buat manual di Supabase → Authentication → Users → Add user (email `username@orsyle.local`, password = PIN 6 angka, centang Auto Confirm). Profil terbentuk otomatis sebagai staff.
@@ -207,3 +227,39 @@ Diuji otomatis: seluruh perhitungan (`node test/calc.test.js`), skema + fungsi S
 **Belum bisa diuji di sini (perlu dicoba Anda)**: pembuatan akun Owner/Karyawan pada Supabase asli (ada fallback di atas), Google Apps Script, dan koneksi Shopify asli. Coba dengan satu pesanan uji sebelum dipakai sungguhan.
 Fitur v3.4 (log aktivitas, pembukuan Shopify, stok dengan defect) diuji pada Postgres lokal, dan semua halaman baru serta tombol PDF diuji di browser dengan Supabase tiruan. **Belum diuji**: penyimpanan PDF sungguhan dari jendela cetak browser (di tes, perintah cetak hanya dipantau).
 Fitur v3.5 (pesanan Shopify menjadi penjualan dan kas, pembatalan/refund otomatis, permintaan dan persetujuan) diuji pada Postgres lokal dan di browser dengan Supabase tiruan. **Belum diuji**: pesanan Shopify asli yang masuk lewat webhook.
+
+### C18. Nama file di Drive otomatis (v3.20)
+
+Nama file di Google Drive sekarang dibuat otomatis dari data yang diisi di web Orsyle. Tidak perlu mengganti nama manual.
+
+| Jenis | Format nama |
+|---|---|
+| Foto barang | `Nama barang - Brand - Warna.webp` |
+| Invoice / surat jalan | `Invoice Brand NoInvoice Tanggal.pdf` |
+| Bukti transaksi | `Bukti transaksi Brand No Tanggal` |
+| Bukti bayar ke brand | `Bukti bayar Brand No Jenis Tanggal` |
+| Bukti uang masuk/keluar | `Bukti uang masuk/keluar Keterangan Tanggal` |
+
+- Jika satu isian punya beberapa file, nama ditambah ` (2)`, ` (3)`, dst.
+- Foto yang dipilih di baris PO/Barang Datang dikirim ke Drive saat PO disimpan, memakai nama barang, brand, dan warna yang diisi di form.
+- Apps Script (`Code.gs`) tidak berubah: tidak perlu deploy ulang. Tidak ada perubahan `schema.sql`.
+- File yang sudah ada di Drive tidak diganti namanya.
+
+### C19. Absen hanya di dalam radius lokasi toko (v3.21)
+
+- **Jalankan ulang `supabase/schema.sql`** (menambah kolom lokasi, fungsi jarak, dan pengaman di database).
+- Owner: buka **Pengaturan → Lokasi Absen**, berdiri di titik absen (mis. dekat kasir) memakai HP, tekan **Pakai lokasi saya sekarang**, lalu **Simpan**. Radius default **5 meter** dan bisa diubah.
+- Karyawan: saat menekan Absen Masuk / Absen Pulang, HP membaca GPS (maksimal 12 detik). Bila jarak ke titik toko lebih dari radius, absen ditolak dengan pesan jarak dan akurasi GPS.
+- Pengecekan dilakukan dua kali: di aplikasi (pesan ramah) dan di database (trigger), sehingga tidak bisa dilewati lewat tampilan. Koordinat, akurasi, dan jarak tersimpan di data absensi.
+- Selama titik toko belum diatur, absen belum dibatasi jarak. Tombol "Matikan batas lokasi" mengembalikan ke kondisi itu.
+- Owner/Supervisor yang mengubah data absensi orang lain tidak terkena batas ini; absen milik sendiri tetap dicek.
+- Catatan: GPS HP umumnya akurat ±3–15 m, terutama di dalam gedung. Radius 5 m cukup ketat; bila karyawan yang sudah di toko sering ditolak, besarkan radius (mis. 10–15 m).
+
+### C20. Ongkir di form PO / Barang Datang (v3.22)
+
+- **Jalankan ulang `supabase/schema.sql`** (menambah kolom `transactions.receipt_id`).
+- Di form PO / Barang Datang (khusus Owner) ada kartu **Ongkir (opsional)**: isi jumlah, pilih rekening pembayar, lalu unggah foto/PDF bukti. Tersimpan bersama tombol **Simpan**.
+- Ongkir otomatis menjadi pengeluaran di Mutasi Kas & Bank dan laporan dengan akun **5-1200 Biaya Angkut Pembelian** (masuk Harga Pokok Penjualan), pada tanggal kedatangan/PO.
+- Bukti ongkir tersimpan di folder Drive "2. Invoice Brand & Ongkir" dengan nama `Bukti ongkir Brand No Tanggal`. Apps Script tidak berubah.
+- Saat PO dibuka lagi, ongkir yang sudah dicatat tampil dengan tombol Lihat bukti dan Hapus. Boleh menambah ongkir lain (mis. ongkir tambahan) kapan saja.
+- Jika akun 5-1200 dinonaktifkan/dihapus di Daftar Akun, aktifkan lagi agar ongkir bisa tersimpan.

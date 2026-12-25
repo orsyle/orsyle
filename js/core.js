@@ -108,6 +108,7 @@ const ICONS = {
   clipboard: '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3.5h6v1M9 11l2 2 4-4M9 17h6"/>',
   backspace: '<path d="M9 5h11a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H9l-6.5-7z"/><path d="M13 9.5l5 5M18 9.5l-5 5"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17M8 14h2M13 14h3M8 17.5h2"/>',
   swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/>',
@@ -123,9 +124,16 @@ const stat = (label, value, footer, ic, tone = "") =>
   `<div class="stat ${tone ? "t-" + tone : ""}"><div class="stat-ic">${icon(ic, 22)}</div><div class="stat-l">${esc(label)}</div>
    <div class="stat-v">${value}</div><div class="stat-f">${footer}</div></div>`;
 
-const card = (title, sub, body, opts = {}) =>
+const card = (title, sub, body, opts = {}) => opts.fold ? foldCard(title, sub, body, opts) :
   `<div class="card ${opts.cls || ""}"><div class="card-h"><div><h3>${title}</h3>${sub ? `<span class="sub">${sub}</span>` : ""}</div>${opts.action || ""}</div>
    <div class="card-b">${body}</div>${opts.footer ? `<div class="card-f">${opts.footer}</div>` : ""}</div>`;
+
+// Kartu form yang terlipat: daftar langsung terlihat, form dibuka lewat tombol "+ ..."
+function foldCard(title, sub, body, opts = {}) {
+  const lbl = opts.btn || "+ " + String(title).split(" ").slice(0, 2).join(" ");
+  return `<details class="card fold" ${opts.open ? "open" : ""}><summary class="card-h"><div><h3>${title}</h3>${sub ? `<span class="sub">${sub}</span>` : ""}</div>
+    <span class="btn dark small fold-open">${esc(lbl)}</span><span class="btn small fold-close">Tutup</span></summary><div class="card-b">${body}</div></details>`;
+}
 
 // Tabel yang otomatis menjadi kartu di HP.
 // cols: [{h:'Judul', cls:'right wrap'}], rows: [[html, html, ...]] (sel boleh {h:html, c:'kelas'})
@@ -263,21 +271,22 @@ function lineChart(labels, values) {
 
 /* ---------- Navigasi ---------- */
 const NAV = [
-  { sec: "Menu" },
+  { sec: "Harian" },
   { key: "dashboard", label: "Dashboard", icon: "dashboard" },
   { key: "checklist", label: "Checklist Shift", icon: "check" },
   { key: "absensi", label: "Absensi", icon: "clock" },
   { key: "jadwal", label: "Jadwal", icon: "calendar", mgr: true },
-  { sec: "Toko" },
+  { sec: "Penjualan" },
   { key: "kasir", label: "Kasir (POS)", icon: "cart" },
   { key: "penjualan", label: "Riwayat Penjualan", icon: "receipt" },
   { key: "daily", label: "Report Daily", icon: "calendar" },
+  { key: "pelanggan", label: "Pelanggan", icon: "users" },
+  { sec: "Barang" },
   { key: "produk", label: "Barang & Stok", icon: "tag" },
+  { key: "barang", label: "PO & Receiving", icon: "truck" },
   { key: "opname", label: "Stock Opname", icon: "clipboard" },
   { key: "restock", label: "Saran Restock", icon: "alert" },
-  { key: "retur", label: "Retur Brand", icon: "back" },
-  { key: "pelanggan", label: "Pelanggan", icon: "users" },
-  { key: "barang", label: "PO & Receiving", icon: "truck" },
+  { key: "retur", label: "Retur Brand", icon: "undo" },
   { key: "analisa", label: "Analisa Produk", icon: "trend", mgr: true },
   { sec: "Keuangan", owner: true },
   { key: "kas", label: "Kas & Bank", icon: "wallet", owner: true },
@@ -285,7 +294,7 @@ const NAV = [
   { key: "hutang", label: "Hutang Brand", icon: "bank", owner: true },
   { key: "laporan", label: "Laporan Keuangan", icon: "chart", owner: true },
   { key: "aset", label: "Aset & Penyusutan", icon: "building", owner: true },
-  { sec: "Pengaturan", owner: true },
+  { sec: "Tim & Sistem", owner: true },
   { key: "karyawan", label: "Karyawan", icon: "users", owner: true },
   { key: "gaji", label: "Gaji", icon: "cash", owner: true },
   { key: "kpi", label: "KPI", icon: "trend", owner: true },
@@ -301,19 +310,30 @@ const resetView = (k) => { if (k === "barang") state.recView = null; if (k === "
 function buildNav() {
   const nav = $("#nav");
   nav.innerHTML = "";
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem("navClosed") || "[]"); } catch (e) { /* abaikan */ }
+  let sec = "";
   NAV.forEach((n) => {
     if ((n.owner && !isOwner()) || (n.mgr && !isMgr())) return;
     if (n.sec) {
-      nav.insertAdjacentHTML("beforeend", `<div class="nav-sec">${esc(n.sec)}</div>`);
+      sec = n.sec;
+      nav.insertAdjacentHTML("beforeend", `<button type="button" class="nav-sec ${closed.includes(sec) ? "shut" : ""}" data-sec="${esc(sec)}"><span>${esc(sec)}</span><span class="nav-chev">${icon("back", 12)}</span></button>`);
       return;
     }
     const b = document.createElement("button");
-    b.className = "nav-item";
+    b.className = "nav-item" + (closed.includes(sec) ? " sec-shut" : "");
     b.dataset.page = n.key;
+    b.dataset.in = sec;
     b.innerHTML = `<span class="nav-ic">${icon(n.icon, 18)}</span><span>${esc(n.label)}</span>`;
     b.addEventListener("click", () => { resetView(n.key); go(n.key); });
     nav.appendChild(b);
   });
+  $$(".nav-sec", nav).forEach((h) => h.addEventListener("click", () => {
+    const shut = h.classList.toggle("shut");
+    $$(`.nav-item[data-in="${h.dataset.sec}"]`, nav).forEach((i) => i.classList.toggle("sec-shut", shut));
+    const now = $$(".nav-sec.shut", nav).map((x) => x.dataset.sec);
+    try { localStorage.setItem("navClosed", JSON.stringify(now)); } catch (e) { /* abaikan */ }
+  }));
 
   const keys = isOwner() ? BOTTOM_OWNER : BOTTOM_STAFF;
   const bn = $("#bottom-nav");
@@ -430,8 +450,15 @@ function enhanceFiles(root) {
     });
   });
 }
+// pilihan dropdown yang teksnya panjang: kolomnya dilebarkan agar terbaca penuh
+function enhanceSelects(root) {
+  (root.querySelectorAll ? root : document).querySelectorAll(".fgrid > label > select").forEach((sel) => {
+    const longest = Math.max(0, ...[...sel.options].map((o) => o.text.length));
+    if (longest > 26) sel.parentElement.classList.add("w2");
+  });
+}
 document.addEventListener("DOMContentLoaded", () => {
-  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && enhanceFiles(n)))).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) { enhanceFiles(n); enhanceSelects(n); } }))).observe(document.body, { childList: true, subtree: true });
 });
 
 
@@ -459,4 +486,26 @@ function bindCostCalc(root, q) {
       C.value = String(Math.round(price * (1 - d / 100)));
     }
   });
+}
+
+
+/* ---------- Nama file otomatis (Google Drive dan Storage) ----------
+   Nama diambil dari data yang diisi di web (nama barang, warna, brand, nomor invoice, tanggal), bukan nama file bawaan kamera. */
+function cleanFileName(s) {
+  return String(s || "").replace(/[\\/:*?"<>|#%\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
+}
+function fileExt(file) {
+  const t = (file.type || "").toLowerCase();
+  if (t === "application/pdf") return "pdf";
+  if (t === "image/webp") return "webp";
+  if (t === "image/png") return "png";
+  if (t === "image/jpeg") return "jpg";
+  const m = /\.([A-Za-z0-9]{2,5})$/.exec(file.name || "");
+  return m ? m[1].toLowerCase() : "jpg";
+}
+function namedFile(file, label, n, total) {
+  const base = cleanFileName(label);
+  if (!base) return file;
+  const suffix = total > 1 ? ` (${n})` : "";
+  return new File([file], `${base}${suffix}.${fileExt(file)}`, { type: file.type, lastModified: file.lastModified });
 }

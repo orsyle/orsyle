@@ -148,17 +148,57 @@ PAGES.checklist = async function () {
 /* =====================================================================
    ABSENSI (berbasis shift)
    ===================================================================== */
+/* ---------- lokasi absen: ambil posisi GPS terbaik (maks 12 detik) ---------- */
+function getBestPosition(stopAcc = 3, maxMs = 12000) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("Peramban ini tidak mendukung lokasi. Gunakan HP dengan GPS."));
+    let best = null, done = false, wid = null;
+    const finish = () => {
+      if (done) return; done = true;
+      if (wid != null) navigator.geolocation.clearWatch(wid);
+      clearTimeout(tm);
+      best ? resolve(best) : reject(new Error("Lokasi tidak terbaca. Aktifkan GPS/lokasi di HP lalu coba lagi."));
+    };
+    const tm = setTimeout(finish, maxMs);
+    wid = navigator.geolocation.watchPosition(
+      (p) => {
+        if (!best || p.coords.accuracy < best.acc) best = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+        if (best.acc <= stopAcc) finish();
+      },
+      (e) => {
+        if (best) return finish();
+        done = true; clearTimeout(tm);
+        if (wid != null) navigator.geolocation.clearWatch(wid);
+        reject(new Error(e.code === 1 ? "Izin lokasi ditolak. Izinkan lokasi untuk situs ini di pengaturan peramban, lalu coba lagi." : "Lokasi tidak terbaca. Aktifkan GPS/lokasi di HP lalu coba lagi."));
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: maxMs }
+    );
+  });
+}
+
+// cek jarak ke titik toko; kembalikan koordinat untuk disimpan
+async function checkStoreRadius(settings) {
+  if (settings.store_lat == null || settings.store_lng == null) return {}; // titik toko belum diatur Owner
+  toast("Membaca lokasi... tunggu sebentar");
+  const p = await getBestPosition();
+  const d = Calc.distM(p.lat, p.lng, Number(settings.store_lat), Number(settings.store_lng));
+  const max = Number(settings.att_radius_m) || 5;
+  if (d > max) throw new Error(`Anda berjarak ${Math.round(d)} m dari toko (akurasi GPS ±${Math.round(p.acc)} m). Absen hanya bisa dalam radius ${max} m. Mendekatlah ke titik absen dan coba lagi.`);
+  return p;
+}
+
 PAGES.absensi = async function () {
   const owner = isOwner(), mgr = isMgr();
   const m = state.attMonth || today().slice(0, 7);
   const from = monthStart(m + "-01"), to = monthEnd(m + "-01");
 
   const horizon = Calc.addDays(today(), 14) > to ? Calc.addDays(today(), 14) : to;
-  const [shifts, todayRow, rows, sched] = await Promise.all([
+  const [shifts, todayRow, rows, sched, geoSet] = await Promise.all([
     sb.from("shifts").select("*").order("start_time"),
     sb.from("attendance").select("*").eq("user_id", me.id).eq("work_date", today()).maybeSingle(),
     sb.from("attendance").select("*").gte("work_date", from).lte("work_date", to).order("work_date", { ascending: false }),
     sb.from("work_schedule").select("*").gte("work_date", from < today() ? from : today()).lte("work_date", horizon),
+    sb.from("pay_settings").select("*").eq("id", 1).single(),
   ]).then((r) => r.map(unwrap));
   const activeShifts = shifts.filter((s) => s.active);
   const plan = resolveShift(me, today(), sched, activeShifts);
@@ -173,11 +213,15 @@ PAGES.absensi = async function () {
     status = `Masuk pukul <b>${fmtTime(todayRow.check_in)}</b> (${esc(todayRow.shift_name || "tanpa shift")}${todayRow.late_minutes ? `, terlambat ${todayRow.late_minutes} menit` : ""}). Jangan lupa absen pulang.`;
   if (todayRow && todayRow.check_out)
     status = `Masuk <b>${fmtTime(todayRow.check_in)}</b> · Pulang <b>${fmtTime(todayRow.check_out)}</b>. Terima kasih!`;
+  const geoOn = geoSet.store_lat != null && geoSet.store_lng != null;
+  const geoNote = geoOn
+    ? `<p class="muted small">Absen masuk dan pulang hanya bisa dilakukan di dalam radius <b>${Number(geoSet.att_radius_m) || 5} meter</b> dari titik toko. Aktifkan GPS dan izinkan lokasi.</p>`
+    : (mgr ? `<p class="muted small">Titik lokasi toko belum diatur, jadi absen belum dibatasi jarak. Atur di Pengaturan → Lokasi Absen.</p>` : "");
   const hint = !todayRow && guess
     ? `<p class="muted small">Shift terdekat saat ini: <b>${esc(guess.name)}</b> (${hhmm(guess.start_time)}–${hhmm(guess.end_time)}). ${plan.shift ? "Sesuai jadwal Anda." : "Dipilih otomatis saat Anda absen masuk."}</p>` : "";
   const offNote = !todayRow && plan.off ? `<p><span class="badge dark">Jadwal LIBUR hari ini</span> <span class="muted small">Absen tetap bisa dilakukan bila Anda diminta masuk.</span></p>` : "";
 
-  const today_ = card(`Hari ini · ${fmtDate(today())}`, "", `<p>${status}</p>${offNote}${hint}
+  const today_ = card(`Hari ini · ${fmtDate(today())}`, "", `<p>${status}</p>${offNote}${hint}${geoNote}
     <div class="row"><button class="btn dark" id="btn-in" ${todayRow ? "disabled" : ""}>Absen Masuk</button>
     <button class="btn" id="btn-out" ${!todayRow || todayRow.check_out ? "disabled" : ""}>Absen Pulang</button></div>`);
 
@@ -255,7 +299,9 @@ PAGES.absensi = async function () {
       if (!shift) throw new Error("Belum ada jadwal shift aktif. Minta Owner menambahkannya di menu Absensi.");
       const nowMin = now.getHours() * 60 + now.getMinutes();
       const late = Math.max(0, wrapDiff(nowMin - toMin(shift.start_time)));
+      const pos = await checkStoreRadius(geoSet);
       unwrap(await sb.from("attendance").insert({
+        in_lat: pos.lat ?? null, in_lng: pos.lng ?? null, in_acc: pos.acc != null ? Math.round(pos.acc * 10) / 10 : null,
         user_id: me.id, work_date: today(), shift_id: shift.id, shift_name: shift.name,
         shift_start: shift.start_time, shift_end: shift.end_time, check_in: now.toISOString(), late_minutes: late,
       }));
@@ -270,7 +316,9 @@ PAGES.absensi = async function () {
       const now = new Date();
       let early = 0;
       if (todayRow.shift_end) early = Math.max(0, wrapDiff(toMin(todayRow.shift_end) - (now.getHours() * 60 + now.getMinutes())));
-      unwrap(await sb.from("attendance").update({ check_out: now.toISOString(), early_leave_minutes: early }).eq("id", todayRow.id));
+      const pos = await checkStoreRadius(geoSet);
+      unwrap(await sb.from("attendance").update({ check_out: now.toISOString(), early_leave_minutes: early,
+        out_lat: pos.lat ?? null, out_lng: pos.lng ?? null, out_acc: pos.acc != null ? Math.round(pos.acc * 10) / 10 : null }).eq("id", todayRow.id));
       toast("Absen pulang tercatat");
       go("absensi");
     })
@@ -327,9 +375,10 @@ PAGES.karyawan = async function () {
   const form = `<form id="user-form">
     <div class="fgrid">
       <label>Nama lengkap <input name="full_name" required placeholder="Isi nama lengkap"></label>
-      <label>Username <input name="username" required pattern="[a-z0-9._\\-]{3,30}" autocapitalize="none" autocomplete="off" placeholder="Isi username (huruf kecil/angka)" title="3-30 karakter: huruf kecil, angka, titik, strip"></label>
+      <label>Username <input name="username" required pattern="[a-z0-9._\\-]{3,30}" autocapitalize="none" autocomplete="off" placeholder="Isi username" title="3-30 karakter: huruf kecil, angka, titik, strip"></label>
       <label>PIN awal (6 angka) <input name="password" type="text" required inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="off" placeholder="Isi PIN 6 angka" title="PIN harus 6 angka"></label>
-      <label>Peran <select name="role"><option value="staff">Karyawan (kasir, stok, absen, checklist, barang datang; perubahan butuh persetujuan)</option><option value="supervisor">Supervisor (operasional toko: setujui pengajuan, ubah stok, jadwal, opname; tanpa keuangan dan gaji)</option><option value="owner">Owner (akses penuh)</option></select></label>
+      <label>Peran <select name="role"><option value="staff">Karyawan</option><option value="supervisor">Supervisor</option><option value="owner">Owner</option></select>
+        <span class="muted small">Karyawan: kasir, stok, absen, checklist, barang datang (perubahan butuh persetujuan). Supervisor: operasional toko, setujui pengajuan, ubah stok, jadwal, opname, tanpa keuangan dan gaji. Owner: akses penuh.</span></label>
     </div>
     <button class="btn dark" type="submit">+ Buat akun</button>
     <p class="muted small">Karyawan login memakai username dan PIN 6 angka ini, tanpa email. Berikan keduanya ke karyawan; mereka bisa mengganti PIN sendiri lewat ikon kunci di pojok kanan atas. Hindari PIN mudah ditebak seperti 123456 atau 000000.</p>

@@ -2024,7 +2024,8 @@ drop trigger if exists trg_audit on public.requests;
 create trigger trg_audit after update on public.requests for each row execute function public.audit_row();
 
 -- v3.6: akun karyawan perlu membaca aturan telat (tanpa data keuangan di tabel settings)
-create or replace view public.pay_settings as
+drop view if exists public.pay_settings;
+create view public.pay_settings as
   select id, late_fee_per_min, late_max_min, late_grace_min from public.settings;
 grant select on public.pay_settings to authenticated;
 
@@ -2292,3 +2293,70 @@ end;
 $$;
 revoke all on function public.post_receipt_to_stock(uuid) from public, anon;
 grant execute on function public.post_receipt_to_stock(uuid) to authenticated;
+
+
+-- v3.21: absen hanya sah bila HP berada dalam radius (default 5 m) dari titik toko
+alter table public.settings add column if not exists store_lat double precision;
+alter table public.settings add column if not exists store_lng double precision;
+alter table public.settings add column if not exists att_radius_m numeric(7,1) not null default 5;
+alter table public.attendance
+  add column if not exists in_lat double precision, add column if not exists in_lng double precision,
+  add column if not exists in_acc numeric(8,1),     add column if not exists in_dist numeric(8,1),
+  add column if not exists out_lat double precision, add column if not exists out_lng double precision,
+  add column if not exists out_acc numeric(8,1),     add column if not exists out_dist numeric(8,1);
+
+drop view if exists public.pay_settings;
+create view public.pay_settings as
+  select id, late_fee_per_min, late_max_min, late_grace_min, store_lat, store_lng, att_radius_m from public.settings;
+grant select on public.pay_settings to authenticated;
+
+create or replace function public.geo_dist_m(lat1 double precision, lng1 double precision, lat2 double precision, lng2 double precision)
+returns double precision language sql immutable as $$
+  select 2 * 6371000 * asin(sqrt(
+    power(sin(radians(lat2 - lat1) / 2), 2) +
+    cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)))
+$$;
+
+create or replace function public.att_geo_check()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare s record; d double precision; isin boolean;
+begin
+  -- hanya absen milik sendiri yang dicek; Owner/Supervisor yang mengubah data orang lain dikecualikan
+  if NEW.user_id is distinct from auth.uid() then return NEW; end if;
+  select store_lat, store_lng, att_radius_m into s from public.settings where id = 1;
+  if s.store_lat is null or s.store_lng is null then return NEW; end if;   -- titik toko belum diatur
+  if TG_OP = 'INSERT' then
+    isin := true;
+  else
+    if NEW.check_out is not distinct from OLD.check_out then return NEW; end if;
+    isin := false;
+  end if;
+  if isin then
+    if NEW.in_lat is null or NEW.in_lng is null then
+      raise exception 'Absen masuk perlu lokasi. Aktifkan GPS/lokasi di HP lalu coba lagi.';
+    end if;
+    d := public.geo_dist_m(NEW.in_lat, NEW.in_lng, s.store_lat, s.store_lng);
+    NEW.in_dist := round(d::numeric, 1);
+    if d > s.att_radius_m then
+      raise exception 'Anda berjarak % m dari toko. Absen hanya bisa dalam radius % m.', round(d::numeric), s.att_radius_m;
+    end if;
+  else
+    if NEW.out_lat is null or NEW.out_lng is null then
+      raise exception 'Absen pulang perlu lokasi. Aktifkan GPS/lokasi di HP lalu coba lagi.';
+    end if;
+    d := public.geo_dist_m(NEW.out_lat, NEW.out_lng, s.store_lat, s.store_lng);
+    NEW.out_dist := round(d::numeric, 1);
+    if d > s.att_radius_m then
+      raise exception 'Anda berjarak % m dari toko. Absen hanya bisa dalam radius % m.', round(d::numeric), s.att_radius_m;
+    end if;
+  end if;
+  return NEW;
+end;
+$$;
+drop trigger if exists trg_att_geo on public.attendance;
+create trigger trg_att_geo before insert or update on public.attendance for each row execute function public.att_geo_check();
+
+
+-- v3.22: ongkir pembelian dicatat dari form PO / barang datang (transaksi kas keluar terhubung ke kedatangan)
+alter table public.transactions add column if not exists receipt_id uuid references public.goods_receipts(id) on delete set null;
+create index if not exists idx_trx_receipt on public.transactions (receipt_id);
