@@ -52,10 +52,11 @@ PAGES.kas = async function () {
 
   const bal = Calc.balancesAt(data, today());
   const total = bal.reduce((s, b) => s + b.balance, 0);
-  const cards = `<div class="grid g4 mb">${bal
-    .filter((b) => data.accounts.find((a) => a.id === b.id).active || b.balance !== 0)
-    .map((b) => stat(b.name, rp(b.balance), b.kind === "cash" ? "Kas" : "Rekening bank", b.kind === "cash" ? "cash" : "bank")).join("")}
-    ${stat("Total kas & bank", rp(total), "Semua rekening", "wallet")}</div>`;
+  const cards = `<div class="card bal-hero mb"><div class="bal-l">Saldo berjalan</div>
+    <div class="bal-v">${rp(total)}</div>
+    <div class="bal-s">Total semua kas & bank saat ini (${fmtDate(today())})</div>
+    <div class="bal-accs">${bal.filter((b) => data.accounts.find((a) => a.id === b.id).active || b.balance !== 0)
+      .map((b) => `<div class="bal-acc"><span>${esc(b.name)} <em>${b.kind === "cash" ? "Kas" : "Bank"}</em></span><b>${rp(b.balance)}</b></div>`).join("")}</div></div>`;
 
   const monthPicker = `<label style="margin:0">Bulan <input type="month" id="k-month" value="${month}"></label>`;
   let body = "";
@@ -96,13 +97,13 @@ PAGES.kas = async function () {
             <label>Keterangan <input name="description" placeholder="Isi keterangan (opsional)"></label>
             <label class="full">Bukti transaksi (foto / PDF, maks 10 MB, opsional) <input type="file" name="file" accept="image/*,application/pdf"></label>
           </div><button class="btn dark" type="submit" id="trx-save">Simpan</button></form>`, { fold: true })}
-      <div class="grid g4 mb">
-        ${stat("Masuk operasional", rp(sumDir(rowsOps, "in")), "Bulan ini, tanpa transfer", "trend")}
-        ${stat("Keluar operasional", rp(sumDir(rowsOps, "out")), "Bulan ini, tanpa transfer", "cash")}
-        ${stat("Masuk non-operasional", rp(sumDir(rowsNon, "in")), "Bunga, modal, pinjaman, dll", "trend")}
-        ${stat("Keluar non-operasional", rp(sumDir(rowsNon, "out")), "Denda, prive, cicilan, dll", "cash")}
-      </div>
-      ${card("Riwayat transaksi", "", `<div class="row mb">${seg([["all", "Semua"], ["ops", "Operasional"], ["non", "Non-operasional"]], grpF, "data-grp")}</div>` + tbl(
+      <div class="card mon-sum mb"><div class="mon-h"><div><h3>Pemasukan & pengeluaran</h3><span class="sub">Ganti bulan untuk melihat bulan lain. Transfer antar rekening tidak dihitung</span></div>${monthPicker}</div>
+        <div class="mon-grid">
+          <div class="mon-box"><span>Pemasukan</span><b>${rp(sumDir(rowsAll, "in"))}</b><small>Operasional ${rp(sumDir(rowsOps, "in"))} · Non-operasional ${rp(sumDir(rowsNon, "in"))}</small></div>
+          <div class="mon-box"><span>Pengeluaran</span><b>${rp(sumDir(rowsAll, "out"))}</b><small>Operasional ${rp(sumDir(rowsOps, "out"))} · Non-operasional ${rp(sumDir(rowsNon, "out"))}</small></div>
+          <div class="mon-box"><span>Selisih bulan ini</span><b>${rp(sumDir(rowsAll, "in") - sumDir(rowsAll, "out"))}</b><small>Pemasukan dikurangi pengeluaran</small></div>
+        </div></div>
+      ${card("Riwayat transaksi", new Date(month + "-01T00:00:00").toLocaleDateString("id-ID", { month: "long", year: "numeric" }), `<div class="row mb">${seg([["all", "Semua"], ["ops", "Operasional"], ["non", "Non-operasional"]], grpF, "data-grp")}</div>` + tbl(
         [{ h: "Tanggal" }, { h: "Kelompok" }, { h: "Akun", cls: "wrap" }, { h: "Rekening" }, { h: "Keterangan", cls: "wrap" }, { h: "Masuk", cls: "right" }, { h: "Keluar", cls: "right" }, { h: "Bukti" }, { h: "" }],
         rows.map((t) => {
           const isPo = t.source === "po", pos = t.source !== "manual", n = proofN[t.id] || 0;
@@ -115,7 +116,7 @@ PAGES.kas = async function () {
             pos ? '<span class="muted small">-</span>' : `<button class="btn small" data-proof="${t.id}" type="button">${n ? `Bukti (${n})` : "+ Bukti"}</button>`,
             pos ? "" : `<button class="btn small danger" data-deltrx="${t.id}">Hapus</button>`];
         }),
-        { empty: "Belum ada transaksi di bulan ini." }), { action: monthPicker })}`;
+        { empty: "Belum ada transaksi di bulan ini." }))}`;
   } else if (tab === "trf") {
     const rows = data.transfers.filter((t) => inMonth(t.trx_date, from, to)).sort((a, b) => (a.trx_date < b.trx_date ? 1 : -1));
     body = `

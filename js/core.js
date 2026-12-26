@@ -388,8 +388,18 @@ async function loadBooks() {
     q("goods_receipts", "receipt_date"),
     q("receipt_payments", "pay_date"),
   ]);
+  // Transaksi/transfer manual yang tanggalnya sebelum "mulai pembukuan" (mis. Modal Awal) tidak akan terhitung di saldo.
+  // Owner: tanggal mulai pembukuan otomatis dimajukan ke tanggal paling awal agar semuanya masuk saldo.
+  const sset = unwrap(s);
+  if (isOwner()) {
+    const early = [...unwrap(tx).filter((t) => t.source === "manual").map((t) => t.trx_date), ...unwrap(tr).map((t) => t.trx_date)].sort()[0];
+    if (early && early < sset.book_start_date) {
+      const upd = await sb.from("settings").update({ book_start_date: early }).eq("id", 1);
+      if (!upd.error) { sset.book_start_date = early; toast(`Tanggal mulai pembukuan dimajukan ke ${early} agar transaksi awal ikut masuk saldo`); }
+    }
+  }
   return {
-    settings: unwrap(s),
+    settings: sset,
     accounts: unwrap(ac),
     coa: unwrap(coa),
     transactions: unwrap(tx),

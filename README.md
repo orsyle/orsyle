@@ -1,4 +1,4 @@
-# Orsyle System v3.28 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.29 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -308,3 +308,9 @@ Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang):
 - **Kas & Bank → Transaksi → Riwayat transaksi** kini juga menampilkan pembayaran ke brand (DP / cicilan / pelunasan) dengan akun *Pembelian Barang Dagang*, kelompok Operasional, ikut dihitung di kartu Keluar operasional. Barisnya hanya-baca; tombol **Buka PO** membuka PO untuk mengubah atau menghapusnya (agar tidak ada dua sumber data).
 - **Log aktivitas ringkas:** satu input barang datang = satu catatan (lengkap dengan nama pengguna/PIC, brand, no. invoice, total). Tidak ada lagi catatan per barang, per ukuran, atau "stok masuk" otomatis. Barang baru dengan nama + brand sama (beda ukuran) yang dibuat bersamaan dicatat sekali. Pembayaran brand dan ongkir tetap tercatat karena menyangkut uang. Saat schema dijalankan, log lama yang berulang dirapikan.
 - Catatan: perubahan baris barang saja pada kedatangan yang sudah ada tidak membuat catatan baru; perubahan nilai, brand, tanggal, atau pembayaran tetap tercatat.
+
+### C27. Saldo berjalan + Modal Awal ikut saldo (v3.29)
+
+- **Penyebab saldo tidak bertambah:** transaksi bertanggal *sebelum* "Tanggal mulai pembukuan" (Pengaturan) tidak dihitung di saldo. Kini, saat Owner membuka halaman keuangan, tanggal mulai pembukuan otomatis dimajukan ke tanggal transaksi/transfer manual paling awal (muncul pemberitahuan), sehingga Modal Awal langsung masuk saldo. Saldo awal rekening dan persediaan awal tidak berubah.
+- **Kas & Bank:** kartu besar **Saldo berjalan** (total semua kas & bank saat ini) dengan rincian saldo tiap rekening di bawahnya. Di bawahnya kartu **Pemasukan & pengeluaran** dengan pilihan bulan, berisi pemasukan, pengeluaran, selisih, serta rincian operasional / non-operasional.
+- Tidak ada perubahan database.
