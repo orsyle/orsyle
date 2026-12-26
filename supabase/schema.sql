@@ -2378,3 +2378,103 @@ create trigger trg_receipt_before_delete before delete on public.goods_receipts 
 delete from public.stock_movements m
  where m.ref_type = 'receipt' and m.ref_id is not null
    and not exists (select 1 from public.goods_receipts g where g.id = m.ref_id);
+
+
+-- v3.28: log aktivitas ringkas (1 kedatangan = 1 catatan, siapa yang mengerjakan tetap tercatat)
+create or replace function public.post_receipt_to_stock(p_receipt uuid)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.goods_receipts; l record; v_item uuid; v_cnt integer := 0; v_q integer;
+begin
+  if not public.is_active() then raise exception 'Akun tidak aktif'; end if;
+  perform set_config('app.audit_skip', '1', true);   -- isi stok otomatis tidak dicatat per barang
+  select * into r from public.goods_receipts where id = p_receipt for update;
+  if not found then raise exception 'Kedatangan tidak ditemukan'; end if;
+  if r.stage = 'po' then raise exception 'Barang belum datang. Ubah tahap menjadi Sudah datang dulu'; end if;
+  if r.stock_posted then raise exception 'Kedatangan ini sudah dimasukkan ke stok'; end if;
+
+  for l in select * from public.goods_receipt_items where receipt_id = p_receipt and qty_received - defect_qty > 0 order by sort loop
+    v_q := l.qty_received - l.defect_qty;
+    v_item := l.item_id;
+    if v_item is null then
+      select id into v_item from public.items
+       where lower(name) = lower(trim(l.item_name))
+         and lower(coalesce(brand, ''))  = lower(coalesce(trim(r.brand), ''))
+         and lower(coalesce(color, ''))  = lower(coalesce(trim(l.color), ''))
+         and lower(coalesce(size, ''))   = lower(coalesce(trim(l.size), ''))
+       limit 1;
+    end if;
+    if v_item is null then
+      insert into public.items (name, brand, category, color, size, sell_price, photo_path)
+      values (trim(l.item_name), nullif(trim(r.brand), ''), nullif(trim(l.category), ''),
+              nullif(trim(l.color), ''), nullif(trim(l.size), ''), coalesce(l.sell_price, 0),
+              coalesce(l.photo_path, (select i2.photo_path from public.items i2 where lower(i2.name) = lower(trim(l.item_name)) and lower(coalesce(i2.brand, '')) = lower(coalesce(trim(r.brand), '')) and lower(coalesce(i2.color, '')) = lower(coalesce(trim(l.color), '')) and i2.photo_path is not null limit 1)))
+      returning id into v_item;
+    elsif coalesce(l.sell_price, 0) > 0 then
+      update public.items set sell_price = l.sell_price, active = true where id = v_item;
+    end if;
+    if coalesce(l.unit_cost, 0) > 0 then
+      insert into public.item_costs (item_id, cost) values (v_item, l.unit_cost)
+      on conflict (item_id) do update set cost = excluded.cost, updated_at = now();
+    end if;
+
+    if l.photo_path is not null then
+      -- foto dari kedatangan dipasang ke barang ini dan ukuran lain yang namanya + warnanya sama
+      update public.items set photo_path = l.photo_path
+       where id = v_item
+          or (lower(name) = lower(trim(l.item_name))
+              and lower(coalesce(brand, '')) = lower(coalesce(trim(r.brand), ''))
+              and lower(coalesce(color, '')) = lower(coalesce(trim(l.color), '')));
+    end if;
+    update public.goods_receipt_items set item_id = v_item where id = l.id;
+    insert into public.stock_movements (item_id, move_date, qty, kind, ref_type, ref_id, note)
+    values (v_item, public.today_local(), v_q, 'receipt', 'receipt', p_receipt,
+            'Barang datang ' || coalesce(r.invoice_no, r.brand));
+    v_cnt := v_cnt + 1;
+  end loop;
+
+  update public.goods_receipts set stock_posted = true, stock_posted_at = now() where id = p_receipt;
+  perform set_config('app.audit_skip', '0', true);
+  return v_cnt;
+end;
+$$;
+
+create or replace function public.audit_row()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v jsonb; rid text; skip boolean := false;
+begin
+  if coalesce(current_setting('app.audit_skip', true), '') = '1' then return coalesce(new, old); end if;   -- proses otomatis (mis. stok masuk)
+  if tg_table_name = 'transactions' then
+    if tg_op = 'DELETE' then skip := old.source <> 'manual'; else skip := new.source <> 'manual'; end if;   -- rekap POS / Shopify otomatis tidak dicatat
+  end if;
+  if skip then return coalesce(new, old); end if;
+  if tg_op = 'DELETE' then v := to_jsonb(old); else v := to_jsonb(new); end if;
+  rid := v->>'id';
+  if tg_op = 'UPDATE' then
+    select coalesce(jsonb_object_agg(n.key, jsonb_build_object('dari', o.value, 'jadi', n.value)), '{}'::jsonb) into v
+      from jsonb_each(to_jsonb(new)) n join jsonb_each(to_jsonb(old)) o on o.key = n.key
+     where n.value is distinct from o.value and n.key not in ('qty_on_hand', 'is_low', 'search', 'updated_at', 'stock_posted_at', 'stock_posted', 'received_qty', 'invoice_qty');
+    if v = '{}'::jsonb then return new; end if;
+  end if;
+  -- barang baru dengan nama + brand sama yang dibuat oleh orang yang sama dalam 2 menit (beda ukuran/warna) cukup satu catatan
+  if tg_table_name = 'items' and tg_op = 'INSERT' then
+    if exists (select 1 from public.audit_log a where a.table_name = 'items' and a.action = 'insert' and a.user_id is not distinct from auth.uid()
+                 and a.at > now() - interval '2 minutes' and a.detail->>'name' = v->>'name' and (a.detail->>'brand') is not distinct from (v->>'brand')) then
+      return new;
+    end if;
+  end if;
+  insert into public.audit_log (user_id, user_name, action, table_name, row_id, detail)
+  values (auth.uid(), (select coalesce(nullif(full_name, ''), username) from public.profiles where id = auth.uid()), lower(tg_op), tg_table_name, rid, v);
+  return coalesce(new, old);
+end;
+$$;
+
+-- rapikan log lama: buang catatan "stok masuk" dan catatan barang ganda per kedatangan
+delete from public.audit_log
+ where table_name = 'goods_receipts' and action = 'update' and (select count(*) from jsonb_object_keys(detail)) = 1 and detail ? 'stock_posted';
+delete from public.audit_log a
+ where a.table_name = 'items' and a.action = 'insert'
+   and exists (select 1 from public.audit_log b where b.table_name = 'items' and b.action = 'insert' and b.user_id is not distinct from a.user_id
+                 and b.detail->>'name' = a.detail->>'name' and (b.detail->>'brand') is not distinct from (a.detail->>'brand')
+                 and b.at between a.at - interval '2 minutes' and a.at and (b.at < a.at or (b.at = a.at and b.id < a.id)));

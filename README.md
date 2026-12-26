@@ -1,4 +1,4 @@
-# Orsyle System v3.27 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.28 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -301,3 +301,10 @@ Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang):
 - Unggahan file (invoice, surat jalan, bukti bayar, bukti ongkir) kini berjalan bersamaan, jadi lebih cepat.
 - Bila ada langkah yang gagal setelah data tersimpan, aplikasi membuka data yang sudah tersimpan (bukan membuat baru).
 - **Hapus kedatangan** kini otomatis mengembalikan stok yang tadinya masuk, serta menghapus ongkir dan pembayarannya. Saat `schema.sql` dijalankan, stok sisa dari kedatangan yang dulu sudah terhapus ikut dibersihkan.
+
+### C26. Pembelian barang dagang di Riwayat transaksi + log ringkas (v3.28)
+
+- **Jalankan ulang `supabase/schema.sql`.**
+- **Kas & Bank → Transaksi → Riwayat transaksi** kini juga menampilkan pembayaran ke brand (DP / cicilan / pelunasan) dengan akun *Pembelian Barang Dagang*, kelompok Operasional, ikut dihitung di kartu Keluar operasional. Barisnya hanya-baca; tombol **Buka PO** membuka PO untuk mengubah atau menghapusnya (agar tidak ada dua sumber data).
+- **Log aktivitas ringkas:** satu input barang datang = satu catatan (lengkap dengan nama pengguna/PIC, brand, no. invoice, total). Tidak ada lagi catatan per barang, per ukuran, atau "stok masuk" otomatis. Barang baru dengan nama + brand sama (beda ukuran) yang dibuat bersamaan dicatat sekali. Pembayaran brand dan ongkir tetap tercatat karena menyangkut uang. Saat schema dijalankan, log lama yang berulang dirapikan.
+- Catatan: perubahan baris barang saja pada kedatangan yang sudah ada tidak membuat catatan baru; perubahan nilai, brand, tanggal, atau pembayaran tetap tercatat.

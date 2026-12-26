@@ -62,8 +62,16 @@ PAGES.kas = async function () {
 
   if (tab === "trx") {
     const grpF = state.kasGrp || "all";
-    const rowsAll = data.transactions.filter((t) => inMonth(t.trx_date, from, to)).sort((x, y) => (x.trx_date < y.trx_date ? 1 : x.trx_date > y.trx_date ? -1 : 0));
-    const rowsOps = rowsAll.filter((t) => isOpsCode(data.coa, t.coa_code)), rowsNon = rowsAll.filter((t) => !isOpsCode(data.coa, t.coa_code));
+    // pembayaran ke brand (DP / cicilan / pelunasan) ikut tampil sebagai "Pembelian Barang Dagang"; dikelola dari PO
+    const poRows = (data.payments || []).filter((pp) => inMonth(pp.pay_date, from, to)).map((pp) => {
+      const rc = (data.receipts || []).find((x) => x.id === pp.receipt_id) || {};
+      const kindTxt = { dp: "DP", cicilan: "Cicilan", pelunasan: "Pelunasan" }[pp.pay_kind] || "Bayar";
+      return { id: "po-" + pp.id, source: "po", receipt_id: pp.receipt_id, pay_id: pp.id, trx_date: pp.pay_date, direction: "out", amount: pp.amount, account_id: pp.account_id,
+        coa_code: "__po", description: `${kindTxt} ${rc.brand || ""}${rc.invoice_no || rc.po_no ? " · " + (rc.invoice_no || rc.po_no) : ""}`.trim() };
+    });
+    const isOpsT = (t) => t.source === "po" || isOpsCode(data.coa, t.coa_code);
+    const rowsAll = [...data.transactions.filter((t) => inMonth(t.trx_date, from, to)), ...poRows].sort((x, y) => (x.trx_date < y.trx_date ? 1 : x.trx_date > y.trx_date ? -1 : 0));
+    const rowsOps = rowsAll.filter(isOpsT), rowsNon = rowsAll.filter((t) => !isOpsT(t));
     const rows = grpF === "ops" ? rowsOps : grpF === "non" ? rowsNon : rowsAll;
     const sumDir = (rs, d) => rs.filter((t) => t.direction === d).reduce((x, t) => x + Number(t.amount), 0);
     const proofs = await fetchAll(() => sb.from("documents").select("id, trx_id").eq("doc_type", "bukti_transaksi").not("trx_id", "is", null));
@@ -97,9 +105,11 @@ PAGES.kas = async function () {
       ${card("Riwayat transaksi", "", `<div class="row mb">${seg([["all", "Semua"], ["ops", "Operasional"], ["non", "Non-operasional"]], grpF, "data-grp")}</div>` + tbl(
         [{ h: "Tanggal" }, { h: "Kelompok" }, { h: "Akun", cls: "wrap" }, { h: "Rekening" }, { h: "Keterangan", cls: "wrap" }, { h: "Masuk", cls: "right" }, { h: "Keluar", cls: "right" }, { h: "Bukti" }, { h: "" }],
         rows.map((t) => {
-          const pos = t.source !== "manual", n = proofN[t.id] || 0;
+          const isPo = t.source === "po", pos = t.source !== "manual", n = proofN[t.id] || 0;
+          if (isPo) return [fmtDate(t.trx_date), '<span class="kind k-restock">Operasional</span>', "Pembelian Barang Dagang", esc(accName(t.account_id)), esc(t.description), "-", rp(t.amount),
+            `<button class="btn small" data-openpo="${t.receipt_id}" type="button">Buka PO</button>`, ""];
           return [fmtDate(t.trx_date),
-            pos ? `<span class="badge line">${t.source === "shopify" ? "Shopify" : "POS"}</span>` : isOpsCode(data.coa, t.coa_code) ? '<span class="kind k-restock">Operasional</span>' : '<span class="kind k-repl">Non-op</span>',
+            pos ? `<span class="badge line">${t.source === "shopify" ? "Shopify" : "POS"}</span>` : isOpsT(t) ? '<span class="kind k-restock">Operasional</span>' : '<span class="kind k-repl">Non-op</span>',
             esc(coaName(t.coa_code)), esc(accName(t.account_id)), esc(t.description),
             t.direction === "in" ? rp(t.amount) : "-", t.direction === "out" ? rp(t.amount) : "-",
             pos ? '<span class="muted small">-</span>' : `<button class="btn small" data-proof="${t.id}" type="button">${n ? `Bukti (${n})` : "+ Bukti"}</button>`,
@@ -187,6 +197,7 @@ PAGES.kas = async function () {
   }
   bindSeg("kasGrp", () => go("kas"), "data-grp");
   $$("[data-proof]").forEach((b) => b.addEventListener("click", () => safe(() => trxProof(state._kasRows.find((t) => t.id === b.dataset.proof), `${fmtDate(state._kasRows.find((t) => t.id === b.dataset.proof).trx_date)} · ${coaName(state._kasRows.find((t) => t.id === b.dataset.proof).coa_code)}`))));
+  $$("[data-openpo]").forEach((b) => b.addEventListener("click", () => { state.recView = b.dataset.openpo; go("barang"); }));
   $$("[data-deltrx]").forEach((b) => b.addEventListener("click", () => {
     if (!confirm("Hapus transaksi ini beserta bukti yang dilampirkan?")) return;
     safe(async () => {

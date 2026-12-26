@@ -267,7 +267,7 @@ const LOG_GRP = { all: null, uang: ["transactions", "transfers", "receipt_paymen
 const logSummary = (r) => {
   const d = r.detail || {};
   if (r.action === "update") return Object.entries(d).slice(0, 4).map(([k, v]) => `${k}: ${v && v.dari != null ? v.dari : "-"} → ${v && v.jadi != null ? v.jadi : "-"}`).join("; ");
-  return ["name", "full_name", "item_name", "brand", "description", "amount", "trx_date", "kind", "qty"].filter((k) => d[k] != null && d[k] !== "").slice(0, 4).map((k) => `${k}: ${d[k]}`).join("; ");
+  return ["name", "full_name", "item_name", "brand", "invoice_no", "description", "amount", "invoice_amount", "trx_date", "kind", "qty"].filter((k) => d[k] != null && d[k] !== "").slice(0, 4).map((k) => `${k}: ${d[k]}`).join("; ");
 };
 PAGES.log = async function () {
   const g = state.logGrp || "all";
@@ -277,7 +277,7 @@ PAGES.log = async function () {
   const line = (r) => [new Date(r.at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }), r.user_name || "Sistem", LOG_ACT[r.action] || r.action, LOG_TABLE[r.table_name] || r.table_name, logSummary(r)];
   $("#main").innerHTML = `
     <div class="row between mb">${seg([["all", "Semua"], ["uang", "Uang"], ["barang", "Barang"], ["orang", "Orang"], ["sistem", "Pengaturan"]], g, "data-lg")}${pdfBtn()}</div>
-    ${card("Log aktivitas", "400 catatan terakhir: siapa mengubah apa dan kapan. Rekap POS otomatis tidak dicatat", tbl(cols,
+    ${card("Log aktivitas", "400 catatan terakhir: siapa mengubah apa dan kapan. Satu input barang datang = satu catatan. Rekap POS dan stok otomatis tidak dicatat", tbl(cols,
       rows.map((r) => [line(r)[0], esc(line(r)[1]), `<span class="badge ${r.action === "delete" ? "dark" : "line"}">${LOG_ACT[r.action] || r.action}</span>`, esc(line(r)[3]), `<span class="small">${esc(line(r)[4])}</span>`]), { empty: "Belum ada catatan." }))}`;
   bindSeg("logGrp", () => go("log"), "data-lg");
   $("#btn-pdf").addEventListener("click", () => printDoc("Log Aktivitas", fmtDate(today()), cols, rows.map(line)));
