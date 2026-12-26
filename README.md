@@ -1,4 +1,4 @@
-# Orsyle System v3.26 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.27 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -293,3 +293,11 @@ Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang):
 | Bukti transfer ongkir | 6. Bayar Ongkir |
 
 **Wajib:** tempel ulang `apps-script/Code.gs` ke Apps Script, lalu Deploy > Manage deployments > Edit > Version: New version > Deploy (URL tetap sama), dan jalankan `siapkanFolder` sekali. Tanpa ini, unggahan ke Drive ditolak ("Kategori tidak dikenal"). Folder lama "2. Invoice Brand & Ongkir" tidak dihapus; file lama tetap di sana. Tidak ada perubahan database.
+
+### C25. Simpan kedatangan tanpa data ganda, hapus mengembalikan stok (v3.27)
+
+- **Jalankan ulang `supabase/schema.sql`.**
+- Tombol Simpan terkunci selama proses ("Menyimpan... jangan ditutup") dan setiap kedatangan baru memakai nomor unik sejak form dibuka, sehingga tekan dua kali tidak membuat data ganda.
+- Unggahan file (invoice, surat jalan, bukti bayar, bukti ongkir) kini berjalan bersamaan, jadi lebih cepat.
+- Bila ada langkah yang gagal setelah data tersimpan, aplikasi membuka data yang sudah tersimpan (bukan membuat baru).
+- **Hapus kedatangan** kini otomatis mengembalikan stok yang tadinya masuk, serta menghapus ongkir dan pembayarannya. Saat `schema.sql` dijalankan, stok sisa dari kedatangan yang dulu sudah terhapus ikut dibersihkan.

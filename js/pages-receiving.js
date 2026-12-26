@@ -120,13 +120,12 @@ const itemCells = (it = {}, owner = false, lock = false) => {
 };
 
 /* bukti ongkir: nota/resi (note "ongkir") dan bukti transfer ongkir (note "ongkir_tf") */
-async function uploadFreightProofs(rid, trxId, date, ref, nota, tf, fails) {
+function uploadFreightProofs(rid, trxId, date, ref, nota, tf, fails) {
+  const jobs = [];
   for (const [list, type, note, nm] of [[nota, "surat_jalan", "ongkir", "Bukti ongkir"], [tf, "bukti_bayar", "ongkir_tf", "Bukti transfer ongkir"]]) {
-    for (const [k, file] of list.entries()) {
-      try { await uploadDocument({ type, date, receiptId: rid, trxId, note, file, label: `${nm} ${ref} ${date}`, n: k + 1, total: list.length }); }
-      catch (e) { fails.push(`${file.name}: ${e.message}`); }
-    }
+    list.forEach((file, k) => jobs.push(uploadDocument({ type, date, receiptId: rid, trxId, note, file, label: `${nm} ${ref} ${date}`, n: k + 1, total: list.length }).catch((e) => fails.push(`${file.name}: ${e.message}`))));
   }
+  return Promise.all(jobs);
 }
 
 async function recForm(id) {
@@ -387,8 +386,16 @@ async function recForm(id) {
     $("#qp-kind").addEventListener("change", qpSync);
     $('#rec-form [name="invoice_amount"]').addEventListener("input", () => { if ($("#qp-kind").value === "pelunasan") $("#qp-amt").value = Math.round(dueNow()) || ""; });
   }
-  $("#btn-save").addEventListener("click", () =>
-    safe(async () => {
+  // id dibuat di awal: kalau tombol tertekan dua kali, data yang sama tidak akan tersimpan dua kali
+  const newId = isNew ? crypto.randomUUID() : null;
+  let saving = false;
+  const saveBtn = $("#btn-save"), saveLabel = saveBtn.textContent;
+  saveBtn.addEventListener("click", () => {
+    if (saving) return;
+    saving = true; saveBtn.disabled = true; saveBtn.textContent = "Menyimpan... jangan ditutup";
+    safe(doSave).finally(() => { saving = false; saveBtn.disabled = false; saveBtn.textContent = saveLabel; });
+  });
+  async function doSave() {
       const form = $("#rec-form");
       if (!form.reportValidity()) return;
       const f = new FormData(form);
@@ -415,32 +422,30 @@ async function recForm(id) {
       const bad = rows.find((x) => x.defect_qty > x.qty_received);
       if (bad) throw new Error(`"${bad.item_name}": jumlah defect tidak boleh melebihi qty diterima`);
       let rid = id;
-      if (isNew) rid = unwrap(await sb.from("goods_receipts").insert(head).select().single()).id;
+      if (isNew) { rid = newId; unwrap(await sb.from("goods_receipts").insert({ ...head, id: newId })); }
       else unwrap(await sb.from("goods_receipts").update(head).eq("id", id));
+      // setelah kepala tersimpan, kegagalan berikutnya tidak boleh membuat data ganda: buka data yang sudah tersimpan
+      try {
       if (!lock) {
-        if (rows.length) unwrap(await sb.from("goods_receipt_items").insert(rows.map((x, i) => ({ ...x, receipt_id: rid, sort: i }))));
         if (items.length) unwrap(await sb.from("goods_receipt_items").delete().in("id", items.map((x) => x.id)));
+        if (rows.length) unwrap(await sb.from("goods_receipt_items").insert(rows.map((x, i) => ({ ...x, receipt_id: rid, sort: i }))));
       }
       // file: invoice brand & bukti transaksi (opsional)
       const files = [["surat_jalan", $("#f-inv"), null, "Invoice"], ["surat_jalan", $("#f-sj"), "surat_jalan_datang", "Surat jalan"]];
-      const fails = [];
+      const fails = [], jobs = [];   // semua unggahan berjalan bersamaan agar cepat
       for (const [type, inp, fnote, fname] of files) {
         if (!inp) continue;
         const fl = Array.from(inp.files || []);
-        for (const [k, file] of fl.entries()) {
+        fl.forEach((file, k) => {
           const label = `${fname} ${head.brand} ${head.invoice_no || head.po_no || ""} ${head.receipt_date}`;
-          try { await uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: fnote, file, label, n: k + 1, total: fl.length }); }
-          catch (e) { fails.push(`${file.name}: ${e.message}`); }
-        }
+          jobs.push(uploadDocument({ type, date: head.receipt_date, receiptId: rid, note: fnote, file, label, n: k + 1, total: fl.length }).catch((e) => fails.push(`${file.name}: ${e.message}`)));
+        });
       }
       // pembayaran langsung (PO baru): lunas / DP + bukti transfer
       if (qpKind) {
         const pay = unwrap(await sb.from("receipt_payments").insert({ receipt_id: rid, pay_date: $("#qp-date").value || head.receipt_date, pay_kind: qpKind, amount: qpAmt, account_id: $("#qp-acc").value }).select().single());
         const pf2 = Array.from($("#qp-file").files || []);
-        for (const [k, file] of pf2.entries()) {
-          try { await uploadDocument({ type: "bukti_bayar", date: $("#qp-date").value || head.receipt_date, receiptId: rid, paymentId: pay.id, note: null, file, label: `Bukti bayar ${head.brand} ${head.invoice_no || head.po_no || ""} ${qpKind} ${$("#qp-date").value}`, n: k + 1, total: pf2.length }); }
-          catch (e) { fails.push(`${file.name}: ${e.message}`); }
-        }
+        pf2.forEach((file, k) => jobs.push(uploadDocument({ type: "bukti_bayar", date: $("#qp-date").value || head.receipt_date, receiptId: rid, paymentId: pay.id, note: null, file, label: `Bukti bayar ${head.brand} ${head.invoice_no || head.po_no || ""} ${qpKind} ${$("#qp-date").value}`, n: k + 1, total: pf2.length }).catch((e) => fails.push(`${file.name}: ${e.message}`))));
       }
       // ongkir: catat sebagai pengeluaran kas + simpan bukti
       if (frAmt > 0) {
@@ -449,8 +454,9 @@ async function recForm(id) {
           trx_date: head.receipt_date, account_id: $("#fr-acc").value, coa_code: "5-1200", direction: "out", amount: frAmt,
           description: `Ongkir ${head.brand} ${ref}`.trim(), receipt_id: rid,
         }).select().single());
-        await uploadFreightProofs(rid, trx.id, head.receipt_date, `${head.brand} ${ref}`, Array.from($("#fr-file").files || []), Array.from($("#fr-tf").files || []), fails);
+        jobs.push(uploadFreightProofs(rid, trx.id, head.receipt_date, `${head.brand} ${ref}`, Array.from($("#fr-file").files || []), Array.from($("#fr-tf").files || []), fails));
       }
+      await Promise.all(jobs);
       // salinan foto ke Drive memakai nama barang yang diisi di form
       const sentPhoto = new Set();
       rows.forEach((x) => {
@@ -469,11 +475,15 @@ async function recForm(id) {
       else toast("Tersimpan." + auto);
       state.recView = rid;
       go("barang");
-    })
-  );
+      } catch (e) {
+        if (!isNew) throw e;
+        toast("Kedatangan tersimpan, tetapi ada langkah yang gagal: " + e.message + ". Buka data ini dan lengkapi yang kurang (jangan simpan sebagai baru).", true);
+        state.recView = rid; go("barang");
+      }
+  }
 
   $("#btn-delrec")?.addEventListener("click", () => {
-    if (!confirm("Hapus kedatangan ini beserta rincian dan pembayarannya?")) return;
+    if (!confirm("Hapus kedatangan ini? Rincian, pembayaran, ongkir, dan stok yang sudah masuk dari kedatangan ini ikut dihapus/dikembalikan.")) return;
     safe(async () => { unwrap(await sb.from("goods_receipts").delete().eq("id", id)); state.recView = null; toast("Kedatangan dihapus"); go("barang"); });
   });
 

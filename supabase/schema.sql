@@ -2360,3 +2360,21 @@ create trigger trg_att_geo before insert or update on public.attendance for each
 -- v3.22: ongkir pembelian dicatat dari form PO / barang datang (transaksi kas keluar terhubung ke kedatangan)
 alter table public.transactions add column if not exists receipt_id uuid references public.goods_receipts(id) on delete set null;
 create index if not exists idx_trx_receipt on public.transactions (receipt_id);
+
+
+-- v3.27: hapus kedatangan = stok dikembalikan + ongkir ikut terhapus
+create or replace function public.receipt_before_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.stock_movements where ref_type = 'receipt' and ref_id = old.id;   -- trigger stok mengembalikan qty
+  delete from public.transactions where receipt_id = old.id;
+  return old;
+end;
+$$;
+drop trigger if exists trg_receipt_before_delete on public.goods_receipts;
+create trigger trg_receipt_before_delete before delete on public.goods_receipts for each row execute function public.receipt_before_delete();
+
+-- bersihkan sisa stok dari kedatangan yang dulu sudah terhapus
+delete from public.stock_movements m
+ where m.ref_type = 'receipt' and m.ref_id is not null
+   and not exists (select 1 from public.goods_receipts g where g.id = m.ref_id);
