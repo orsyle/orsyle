@@ -1,4 +1,4 @@
-# Orsyle System v3.29 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
+# Orsyle System v3.30 (POS + Stok + Keuangan + Jadwal + Gaji/KPI + Drive + Shopify)
 
 Web untuk toko fashion Orsyle: kasir (POS), stok, stock opname, barang datang, absensi, checklist shift, dan laporan keuangan yang terisi otomatis. Hanya butuh GitHub Pages + Supabase (gratis), tanpa build.
 
@@ -314,3 +314,7 @@ Di kolom ukuran dan jumlah (Barang baru di PO, Tambah barang, pengajuan barang):
 - **Penyebab saldo tidak bertambah:** transaksi bertanggal *sebelum* "Tanggal mulai pembukuan" (Pengaturan) tidak dihitung di saldo. Kini, saat Owner membuka halaman keuangan, tanggal mulai pembukuan otomatis dimajukan ke tanggal transaksi/transfer manual paling awal (muncul pemberitahuan), sehingga Modal Awal langsung masuk saldo. Saldo awal rekening dan persediaan awal tidak berubah.
 - **Kas & Bank:** kartu besar **Saldo berjalan** (total semua kas & bank saat ini) dengan rincian saldo tiap rekening di bawahnya. Di bawahnya kartu **Pemasukan & pengeluaran** dengan pilihan bulan, berisi pemasukan, pengeluaran, selisih, serta rincian operasional / non-operasional.
 - Tidak ada perubahan database.
+
+### C28. Ubah aset + penjaga residu (v3.30)
+
+Penyusutan per bulan = (harga − residu) ÷ umur. Bila residu diisi sama dengan harga, hasilnya 0. Kini aset punya tombol **Ubah** (nama, residu, umur, catatan), aset dengan residu ≥ harga diberi peringatan di daftar, dan form baru menolak residu ≥ harga. Tidak ada perubahan database.

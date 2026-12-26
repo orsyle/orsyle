@@ -514,7 +514,7 @@ PAGES.aset = async function () {
       <label>Kelompok aset <select name="coa_code" id="asset-cls">${classes.map((c) => `<option value="${c.code}">${esc(c.name)}</option>`).join("")}</select></label>
       <label>Tanggal beli <input type="date" name="purchase_date" id="asset-date" value="${t}" required></label>
       <label>Harga perolehan (Rp) <input type="number" inputmode="decimal" name="cost" min="1" step="any" required></label>
-      <label>Nilai sisa / residu (Rp) <input type="number" inputmode="decimal" name="salvage_value" min="0" step="any" value="0"></label>
+      <label>Nilai sisa / residu (Rp) <input type="number" inputmode="decimal" name="salvage_value" min="0" step="any" value="0"> <span class="muted small">Isi 0 bila dianggap habis. Jangan diisi sama dengan harga, nanti tidak disusutkan</span></label>
       <label>Umur manfaat (bulan) <input type="number" inputmode="numeric" name="life_months" id="asset-life" min="1" step="1" value="${ASSET_LIFE[classes[0]?.code] || 48}" required></label>
       <label id="asset-acc-wrap">Dibayar dari rekening <select name="account_id">${accounts.map((a) => `<option value="${a.id}">${esc(accLabel(a))}</option>`).join("")}</select></label>
       <label class="full">Catatan <input name="note" placeholder="Isi catatan (opsional)"></label>
@@ -531,9 +531,10 @@ PAGES.aset = async function () {
       [{ h: "Aset", cls: "wrap" }, { h: "Kelompok", cls: "wrap" }, { h: "Tgl beli" }, { h: "Harga", cls: "right" }, { h: "Residu", cls: "right" }, { h: "Umur" }, { h: "Per bulan", cls: "right" }, { h: "Akumulasi", cls: "right" }, { h: "Nilai buku", cls: "right" }, { h: "Dibayar dari" }, { h: "" }],
       assets.map((a) => {
         const acc = a.purchase_date <= t ? Calc.accumUpTo(a, t) : 0;
-        return [`${esc(a.name)}${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ""}`, esc(cname(a.coa_code)), fmtDate(a.purchase_date), rp(a.cost), rp(a.salvage_value), `${a.life_months} bln`,
+        const noDep = Number(a.salvage_value) >= Number(a.cost);
+        return [`${esc(a.name)}${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ""}${noDep ? '<div class="small"><b>Residu sama dengan harga, jadi tidak disusutkan. Tekan Ubah.</b></div>' : ""}`, esc(cname(a.coa_code)), fmtDate(a.purchase_date), rp(a.cost), rp(a.salvage_value), `${a.life_months} bln`,
           rp(Calc.monthlyDep(a)), rp(acc), rp(Number(a.cost) - acc), a.account_id ? esc(accName(a.account_id)) : '<span class="muted">aset lama</span>',
-          `<button class="btn small danger" data-delasset="${a.id}">Hapus</button>`];
+          `<div class="row"><button class="btn small" data-editasset="${a.id}">Ubah</button><button class="btn small danger" data-delasset="${a.id}">Hapus</button></div>`];
       }), { empty: "Belum ada aset." }))}`;
 
   const syncAcc = () => $("#asset-acc-wrap").classList.toggle("hidden", $("#asset-date").value < settings.book_start_date);
@@ -546,7 +547,7 @@ PAGES.aset = async function () {
       const f = new FormData(e.target);
       const cost = Number(f.get("cost")), salvage = Number(f.get("salvage_value") || 0);
       const date = f.get("purchase_date"), isNewBuy = date >= settings.book_start_date;
-      if (salvage > cost) throw new Error("Nilai sisa tidak boleh lebih besar dari harga perolehan");
+      if (salvage >= cost) throw new Error("Nilai sisa harus lebih kecil dari harga perolehan, kalau tidak aset tidak akan disusutkan. Isi 0 bila dianggap habis");
       if (isNewBuy && !f.get("account_id")) throw new Error("Pilih rekening pembayaran");
       unwrap(await sb.from("assets").insert({
         name: f.get("name").trim(), coa_code: f.get("coa_code"), purchase_date: date, cost, salvage_value: salvage,
@@ -556,6 +557,20 @@ PAGES.aset = async function () {
       go("aset");
     });
   });
+  $$("[data-editasset]").forEach((b) => b.addEventListener("click", () => {
+    const a = assets.find((x) => x.id === b.dataset.editasset);
+    openModal(`Ubah aset: ${a.name}`, `<div class="fgrid">
+      <label class="full">Nama aset <input name="name" value="${esc(a.name)}" required></label>
+      <label>Nilai sisa / residu (Rp) <input type="number" inputmode="decimal" name="salvage_value" min="0" step="any" value="${a.salvage_value}"></label>
+      <label>Umur manfaat (bulan) <input type="number" inputmode="numeric" name="life_months" min="1" step="1" value="${a.life_months}" required></label>
+      <label class="full">Catatan <input name="note" value="${esc(a.note || "")}" placeholder="Isi catatan (opsional)"></label></div>
+      <p class="muted small">Harga dan tanggal beli tidak diubah di sini (menyangkut kas). Bila salah, hapus lalu catat ulang.</p>`, async (f) => {
+      const salvage = Number(f.get("salvage_value") || 0);
+      if (salvage >= Number(a.cost)) throw new Error("Nilai sisa harus lebih kecil dari harga perolehan. Isi 0 bila dianggap habis");
+      unwrap(await sb.from("assets").update({ name: f.get("name").trim(), salvage_value: salvage, life_months: parseInt(f.get("life_months"), 10), note: f.get("note").trim() || null }).eq("id", a.id));
+      toast("Aset diperbarui"); go("aset");
+    }, "Simpan");
+  }));
   $$("[data-delasset]").forEach((b) => b.addEventListener("click", () => {
     if (!confirm("Hapus aset ini?")) return;
     safe(async () => { unwrap(await sb.from("assets").delete().eq("id", b.dataset.delasset)); go("aset"); });
